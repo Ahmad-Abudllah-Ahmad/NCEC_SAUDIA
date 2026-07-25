@@ -510,6 +510,45 @@ def run_rag_chat(
     answer = generate_text(prompt, system, max_tokens=4096)
     answer = clean_answer_output(answer)
 
+    def _extract_page(text: str) -> int:
+        m = re.search(r"\[Page\s*(\d+)\]", text, re.I)
+        if m:
+            return int(m.group(1))
+        m = re.search(r"Page\s+(\d+)", text, re.I)
+        if m:
+            return int(m.group(1))
+        m = re.search(r"صفحة\s*(\d+)", text)
+        if m:
+            return int(m.group(1))
+        return 1
+
+    def _extract_refs(text: str) -> list[str]:
+        refs: list[str] = []
+        for m in re.finditer(
+            r"(?:Article|المادة)\s*\(?\s*(\d+)\s*\)?(?:\s*[:\-–]\s*([^\n.]{5,80}))?",
+            text, re.I,
+        ):
+            label = f"Article {m.group(1)}" if "article" in m.group(0).lower() else f"المادة {m.group(1)}"
+            if m.group(2):
+                label += f": {m.group(2).strip()}"
+            refs.append(label)
+        for m in re.finditer(
+            r"(?:Clause|البند)\s*\(?\s*(\d+)\s*\)?(?:\s*[:\-–]\s*([^\n.]{5,80}))?",
+            text, re.I,
+        ):
+            label = f"Clause {m.group(1)}" if "clause" in m.group(0).lower() else f"البند {m.group(1)}"
+            if m.group(2):
+                label += f": {m.group(2).strip()}"
+            refs.append(label)
+        seen = set()
+        unique: list[str] = []
+        for r in refs:
+            k = r.split(":")[0].strip()
+            if k not in seen:
+                seen.add(k)
+                unique.append(r)
+        return unique[:10]
+
     citations = [
         {
             "document_name": c.get("document_name", "Unknown"),
@@ -517,8 +556,10 @@ def run_rag_chat(
             "similarity": c.get("similarity", 0),
             "lexical": c.get("lexical", 0),
             "source": c.get("source"),
+            "page_number": _extract_page(c.get("chunk_text") or ""),
+            "references": _extract_refs(c.get("chunk_text") or ""),
         }
-        for c in chunks[:4]
+        for c in chunks[:8]
     ]
 
     return {

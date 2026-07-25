@@ -80,7 +80,7 @@ const TypewriterMarkdown = ({ text, isTyping }: { text: string; isTyping?: boole
   )
 }
 
-type LegalCitation = { doc: string; page: number; match: number; excerpt: string; fullText: string }
+type LegalCitation = { doc: string; page: number; match: number; excerpt: string; fullText: string; references?: string[] }
 type SessionMsg = { role: 'user' | 'ai'; text: string; citations?: LegalCitation[]; isTyping?: boolean }
 
 const cleanChunk = (text: string) => {
@@ -105,7 +105,7 @@ export default function LegalAssistant() {
   const [input, setInput] = useState('')
   const [session, setSession] = useState<SessionMsg[]>([])
   const [typing, setTyping] = useState(false)
-  const [viewer, setViewer] = useState<LegalCitation | null>(null)
+  const [citationView, setCitationView] = useState<LegalCitation[] | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
 
   const [translations, setTranslations] = useState<Record<string | number, { orig: string; trans: string; showing: 'orig' | 'trans' }>>({})
@@ -160,12 +160,13 @@ export default function LegalAssistant() {
         })
       })
 
-      const legalCitations: LegalCitation[] = citations.slice(0, 1).map((c) => ({
+      const legalCitations: LegalCitation[] = citations.map((c) => ({
         doc: c.doc,
         page: c.page,
         match: Math.round((c.similarity ?? 0.5) * 100),
         excerpt: cleanChunk(c.excerpt),
         fullText: cleanChunk(c.excerpt),
+        references: c.references || [],
       }))
 
       setSession((s) => {
@@ -224,17 +225,20 @@ export default function LegalAssistant() {
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => setViewer({
+                        onClick={() => setCitationView([{
                           doc: 'Executive Regulation For Controls and Procedures.pdf',
                           page: 1,
                           match: 94,
                           excerpt: isAr
-                            ? 'المادة ٣٢: يحظر تصريف مياه الصرف المعالجة بدون ترخيص مسبق من المركز الوطني للرقابة على الالتزام البيئي. المادة ١٨: تضاعف عقوبات المخالفات الجسيمة عند التكرار الثالث خلال ستة أشهر مع إلزام المنشأة بتقديم خطة عمل تصحيحية عاجلة.'
+                            ? 'المادة ٢٣ز: يحظر تصريف مياه الصرف المعالجة بدون ترخيص مسبق من المركز الوطني للرقابة على الالتزام البيئي. المادة ١٨: تضاعف عقوبات المخالفات الجسيمة عند التكرار الثالث خلال ستة أشهر مع إلزام المنشأة بتقديم خطة عمل تصحيحية عاجلة.'
                             : 'Article 32: Discharge of treated wastewater without prior permit from the National Center for Environmental Compliance is prohibited. Article 18: Major violation penalties shall double upon the third recurrence within six months, mandating an immediate corrective action plan.',
                           fullText: isAr
-                            ? 'المادة ٣٢: يحظر تصريف مياه الصرف المعالجة بدون ترخيص مسبق من المركز الوطني للرقابة على الالتزام البيئي. المادة ١٨: تضاعف عقوبات المخالفات الجسيمة عند التكرار الثالث خلال ستة أشهر مع إلزام المنشأة بتقديم خطة عمل تصحيحية عاجلة.'
-                            : 'Article 32: Discharge of treated wastewater without prior permit from the National Center for Environmental Compliance is prohibited. Article 18: Major violation penalties shall double upon the third recurrence within six months, mandating an immediate corrective action plan.'
-                        })}
+                            ? 'المادة ٢٣ز: يحظر تصريف مياه الصرف المعالجة بدون ترخيص مسبق من المركز الوطني للرقابة على الالتزام البيئي. المادة ١٨: تضاعف عقوبات المخالفات الجسيمة عند التكرار الثالث خلال ستة أشهر مع إلزام المنشأة بتقديم خطة عمل تصحيحية عاجلة.'
+                            : 'Article 32: Discharge of treated wastewater without prior permit from the National Center for Environmental Compliance is prohibited. Article 18: Major violation penalties shall double upon the third recurrence within six months, mandating an immediate corrective action plan.',
+                          references: isAr
+                            ? ['المادة 32: حظر تصريف مياه الصرف بدون ترخيص', 'المادة 18: مضاعفة عقوبات التكرار الثالث']
+                            : ['Article 32: Prohibition of wastewater discharge without permit', 'Article 18: Penalty doubling on third recurrence']
+                        }])}
                         title={isAr ? 'عرض مقتطفات ومصادر الوثيقة في نافذة منبثقة' : 'View citation source passage in popup window'}
                         className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100/80 border border-amber-200 text-[11px] font-medium text-amber-800 hover:text-amber-900 transition-all cursor-pointer shadow-2xs group"
                       >
@@ -306,7 +310,7 @@ export default function LegalAssistant() {
                             {m.citations && m.citations.length > 0 && (
                               <button
                                 type="button"
-                                onClick={() => setViewer(m.citations![0])}
+                                onClick={() => setCitationView(m.citations!)}
                                 title={isAr ? 'عرض مقتطفات ومصادر الوثيقة في نافذة منبثقة' : 'View citation source passage in popup window'}
                                 className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100/80 border border-amber-200 text-[11px] font-medium text-amber-800 hover:text-amber-900 transition-all cursor-pointer shadow-2xs group"
                               >
@@ -425,45 +429,78 @@ export default function LegalAssistant() {
 
       {/* Citation source viewer Popup Modal */}
       <Modal
-        open={viewer !== null}
-        onClose={() => setViewer(null)}
-        title={viewer?.doc}
-        subtitle={isAr ? 'تفاصيل الاقتباس والمصدر المسترجع' : 'Retrieved Source & Citation Details'}
-        maxW="max-w-2xl"
+        open={citationView !== null}
+        onClose={() => setCitationView(null)}
+        title={isAr ? 'الاستناد النظامي والمراجع' : 'Statutory Citations & References'}
+        subtitle={isAr ? 'المصادر والمراجع الرسمية المسترجعة من قاعدة المعرفة' : 'Official sources and references retrieved from the NCEC knowledge base'}
+        maxW="max-w-3xl"
       >
-        {viewer && (
-          <div>
-            <div className="flex flex-wrap items-center gap-2 mb-3">
-              <Badge tone="emerald"><ShieldCheck size={10} /> {isAr ? 'مصدر موثق' : 'Verified Source'}</Badge>
+        {citationView && (
+          <div className="space-y-4">
+            {/* Header badges */}
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone="emerald"><ShieldCheck size={10} /> {isAr ? 'مصادر موثقة' : 'Verified Sources'}</Badge>
               <Badge tone="sky">{isAr ? 'مفهرس — قاعدة المعرفة' : 'Indexed — Vector DB'}</Badge>
-              <Badge tone="slate">{isAr ? 'صفحة' : 'Page'} {viewer.page || 1}</Badge>
-              <Badge tone="amber">{viewer.match}% {isAr ? 'تطابق دلالي' : 'Semantic Match'}</Badge>
+              <Badge tone="slate">{citationView.length} {isAr ? 'مصادر' : 'Sources'}</Badge>
             </div>
 
-            {/* Document passage content */}
-            <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-5 shadow-inner" dir="auto">
-              <div className="rounded-lg bg-white border border-amber-200/80 p-4 shadow-2xs">
-                <p className="text-xs font-semibold text-amber-900 mb-2 flex items-center gap-1.5 border-b border-amber-100 pb-2">
-                  <Quote size={14} className="text-amber-600" />
-                  {isAr ? 'النص المقتبس المسترجع من الوثيقة:' : 'Retrieved Citation Passage:'}
-                </p>
-                <p className="text-sm text-slate-700 leading-relaxed font-normal whitespace-pre-wrap">
-                  "{viewer.fullText || viewer.excerpt}"
-                </p>
-              </div>
+            {/* Citations list */}
+            <div className="space-y-3 max-h-[60vh] overflow-y-auto pe-1">
+              {citationView.map((cit, idx) => (
+                <div key={idx} className="rounded-xl border border-slate-200 bg-slate-50/30 overflow-hidden" dir="auto">
+                  {/* Document header */}
+                  <div className="flex items-center gap-2 px-4 py-2.5 bg-amber-50 border-b border-amber-200/60">
+                    <FileText size={14} className="text-amber-700 shrink-0" />
+                    <span className="text-xs font-semibold text-amber-900 truncate flex-1">{cit.doc}</span>
+                    <span className="text-[10px] text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-200 font-medium shrink-0">
+                      {isAr ? 'صفحة' : 'Page'} {cit.page || 1}
+                    </span>
+                    {cit.match > 0 && (
+                      <span className="text-[10px] text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-200 font-medium shrink-0">
+                        {cit.match}% {isAr ? 'تطابق' : 'Match'}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Statutory references if any */}
+                  {cit.references && cit.references.length > 0 && (
+                    <div className="px-4 py-3 border-b border-slate-200/60">
+                      <p className="text-[10px] font-bold text-amber-800 uppercase tracking-wider mb-2">
+                        {isAr ? 'الاستناد النظامي' : 'Statutory References'}
+                      </p>
+                      <div className="space-y-1">
+                        {cit.references.map((ref, rIdx) => (
+                          <div key={rIdx} className="flex items-start gap-2 text-xs text-slate-700">
+                            <span className="text-amber-600 font-bold mt-0.5 shrink-0">-</span>
+                            <span className="leading-relaxed">
+                              <span className="font-semibold text-amber-900">{ref.split(':')[0]}</span>
+                              {ref.includes(':') && <span className="text-slate-600">: {ref.split(':').slice(1).join(':')}</span>}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Excerpt */}
+                  <div className="px-4 py-3">
+                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
+                      {isAr ? 'النص المقتبس' : 'Source Excerpt'}
+                    </p>
+                    <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-wrap">
+                      {cit.fullText || cit.excerpt}
+                    </p>
+                  </div>
+                </div>
+              ))}
             </div>
 
-            {/* Bottom info bar showing Document Name and Page as required */}
-            <div className="mt-4 pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-              <div className="flex items-center gap-2 text-slate-700 font-medium">
-                <FileText size={14} className="text-amber-600 shrink-0" />
-                <span className="truncate max-w-xs">{viewer.doc}</span>
-                <span className="text-slate-400">•</span>
-                <span className="text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 text-[11px]">
-                  {isAr ? 'صفحة' : 'Page'} {viewer.page || 1}
-                </span>
-              </div>
-              <Button size="sm" onClick={() => setViewer(null)}>
+            {/* Footer */}
+            <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
+              <p className="text-[10px] text-slate-400">
+                {isAr ? 'المصادر مستخرجة آلياً من قاعدة معرفة المركز الوطني للرقابة على الالتزام البيئي' : 'Sources automatically retrieved from the NCEC knowledge base'}
+              </p>
+              <Button size="sm" onClick={() => setCitationView(null)}>
                 {isAr ? 'إغلاق' : 'Close'}
               </Button>
             </div>

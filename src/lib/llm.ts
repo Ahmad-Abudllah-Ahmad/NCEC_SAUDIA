@@ -27,6 +27,8 @@ export type RAGCitation = {
   document_name: string
   chunk_text: string
   similarity: number
+  page_number?: number
+  references?: string[]
 }
 
 export type RAGChatResult = {

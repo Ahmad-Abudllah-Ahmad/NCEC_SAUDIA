@@ -6,6 +6,7 @@ export type ChatCitation = {
   page: number
   excerpt: string
   similarity?: number
+  references?: string[]
 }
 
 const extractPageNumber = (text: string): number => {
@@ -42,12 +43,13 @@ async function localRagRetrieve(question: string, matchThreshold: number, matchC
   return chunks
 }
 
-function buildCitations(chunks: RAGCitation[] | Array<{ document_name?: string; chunk_text?: string; similarity?: number }>): ChatCitation[] {
-  return chunks.slice(0, 3).map((c) => ({
+function buildCitations(chunks: RAGCitation[] | Array<{ document_name?: string; chunk_text?: string; similarity?: number; page_number?: number; references?: string[] }>): ChatCitation[] {
+  return chunks.slice(0, 6).map((c) => ({
     doc: c.document_name || 'Unknown',
-    page: extractPageNumber(c.chunk_text || ''),
+    page: ('page_number' in c && c.page_number) ? c.page_number : extractPageNumber(c.chunk_text || ''),
     excerpt: (c.chunk_text || '').length > 400 ? (c.chunk_text || '').substring(0, 400) + '...' : (c.chunk_text || ''),
     similarity: c.similarity,
+    references: ('references' in c && c.references) ? c.references : [],
   }))
 }
 
