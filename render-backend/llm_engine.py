@@ -31,7 +31,7 @@ CHAT_MODEL_LABEL = _raw_model if _raw_model in _ALLOWED_GROQ else "llama-3.3-70b
 _last_error: Optional[str] = None
 
 
-def _groq_chat(messages: list[dict], max_tokens: int = 4096) -> str:
+def _groq_chat(messages: list[dict], model: str = CHAT_MODEL_LABEL, max_tokens: int = 3500) -> str:
     """Call Groq chat completions. Prefer curl (urllib is often CF-blocked from Render)."""
     global _last_error
     if not GROQ_API_KEY:
@@ -41,7 +41,7 @@ def _groq_chat(messages: list[dict], max_tokens: int = 4096) -> str:
         )
 
     payload = {
-        "model": CHAT_MODEL_LABEL,
+        "model": model,
         "messages": messages,
         "temperature": 0.1,
         "top_p": 0.9,
@@ -93,18 +93,18 @@ def _groq_chat(messages: list[dict], max_tokens: int = 4096) -> str:
             if isinstance(data, dict) and data.get("error"):
                 err = data["error"]
                 msg = err.get("message") if isinstance(err, dict) else str(err)
-                raise RuntimeError(f"Groq API error: {msg}")
+                raise RuntimeError(f"Groq API error ({model}): {msg}")
             choice = (data.get("choices") or [{}])[0]
             text = ((choice.get("message") or {}).get("content") or "").strip()
             if text:
                 _last_error = None
                 return text
-            raise RuntimeError(f"Groq curl empty/invalid: {proc.stdout[:300]}")
+            raise RuntimeError(f"Groq curl empty/invalid ({model}): {proc.stdout[:300]}")
         raise RuntimeError(
-            f"Groq curl failed (code={proc.returncode}): {(proc.stderr or proc.stdout)[:300]}"
+            f"Groq curl failed ({model}, code={proc.returncode}): {(proc.stderr or proc.stdout)[:300]}"
         )
     except Exception as curl_err:
-        print(f"Groq curl path warning: {curl_err}")
+        print(f"Groq curl path warning ({model}): {curl_err}")
 
     # 2) urllib fallback
     req = urllib.request.Request(
@@ -133,17 +133,28 @@ def _groq_chat(messages: list[dict], max_tokens: int = 4096) -> str:
         raise RuntimeError(_last_error) from e
 
 
-def generate_text(prompt: str, system: str = "", max_tokens: int = 4096) -> str:
-    """Generate with Groq Llama; fall back to extractive answer from context."""
+def generate_text(prompt: str, system: str = "", max_tokens: int = 3500) -> str:
+    """Generate with Groq Llama; try 70B first, fallback to 8B on rate-limit, then extractive."""
+    messages = []
+    if system.strip():
+        messages.append({"role": "system", "content": system.strip()})
+    messages.append({"role": "user", "content": prompt.strip()})
+
+    # Primary attempt with CHAT_MODEL_LABEL (llama-3.3-70b-versatile)
     try:
-        messages = []
-        if system.strip():
-            messages.append({"role": "system", "content": system.strip()})
-        messages.append({"role": "user", "content": prompt.strip()})
-        return _groq_chat(messages, max_tokens=max_tokens)
-    except Exception as e:
-        print(f"Groq generate warning: {e}")
-        return extractive_answer(prompt, system)
+        return _groq_chat(messages, model=CHAT_MODEL_LABEL, max_tokens=max_tokens)
+    except Exception as e1:
+        print(f"Groq primary model ({CHAT_MODEL_LABEL}) warning: {e1}")
+        
+    # Secondary attempt with fast lightweight model (llama-3.1-8b-instant) if 70b hits rate limit
+    if CHAT_MODEL_LABEL != "llama-3.1-8b-instant":
+        try:
+            print("Retrying generation with fallback model: llama-3.1-8b-instant")
+            return _groq_chat(messages, model="llama-3.1-8b-instant", max_tokens=max_tokens)
+        except Exception as e2:
+            print(f"Groq fallback model (llama-3.1-8b-instant) warning: {e2}")
+
+    return extractive_answer(prompt, system)
 
 
 def extractive_answer(prompt: str, system: str = "") -> str:
