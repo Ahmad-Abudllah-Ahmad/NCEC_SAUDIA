@@ -494,17 +494,117 @@ def run_rag_chat(
         return {"answer": no_info, "citations": [], "chunks_used": 0, "engine": CHAT_MODEL_LABEL}
 
     system = LEGAL_SYSTEM if mode == "legal" else DOCUMENT_SYSTEM
+
+    # ── Prompt Intent Analysis ──────────────────────────────────────
+    # Classify user intent to tailor response depth and structure.
+    q_lower = question.lower()
+    q_len = len(question.split())
+
+    is_specific = bool(
+        re.search(
+            r"(?:what is|ما هي|ما هو|define|عرّف|tell me about|أخبرني عن)"
+            r"|(?:Article|المادة)\s*\(?\d+\)?$"
+            r"|(?:Clause|البند)\s*\(?\d+\)?$",
+            question, re.I,
+        )
+    ) or q_len <= 8
+
+    is_elaborate = bool(
+        re.search(
+            r"(?:explain|elaborate|detail|describe|summarize|compare|analyse|analyze|review|outline|discuss|advise|recommend)"
+            r"|(?:اشرح|فصّل|وضّح|لخّص|قارن|حلّل|ناقش|راجع|وصف|أوصي|اقترح)"
+            r"|(?:what are the requirements|ما هي المتطلبات|what are the penalties|ما هي العقوبات)"
+            r"|(?:how does|كيف|what steps|ما الإجراءات|what is the process|ما العملية)",
+            question, re.I,
+        )
+    ) or q_len >= 20
+
+    is_comparison = bool(
+        re.search(
+            r"(?:compare|difference|versus|vs\.?|مقارنة|الفرق|مقابل)",
+            question, re.I,
+        )
+    )
+
+    is_listing = bool(
+        re.search(
+            r"(?:list|enumerate|what are all|جميع|عدد|اذكر)",
+            question, re.I,
+        )
+    )
+
+    # Build adaptive execution instructions based on detected intent
+    if is_specific and not is_elaborate and not is_comparison:
+        # ── SPECIFIC / FOCUSED intent ──
+        intent_instructions = (
+            "RESPONSE STRATEGY — FOCUSED ANSWER:\n"
+            "The user is asking about a specific item, article, clause, or concept.\n"
+            "- Provide a DIRECT, focused, and precise answer to their exact question.\n"
+            "- Do NOT pad with unnecessary sections or generic overviews.\n"
+            "- Lead with the specific answer immediately, then provide supporting context.\n"
+            "- Use a single clear header (## ) followed by well-structured bullet points.\n"
+            "- Include the exact Article/Clause number, any thresholds, penalties, or conditions.\n"
+            "- Keep the response concise but complete — no filler, no repetition.\n"
+            "- If there are directly related articles or clauses, mention them briefly at the end.\n"
+            "- End with a brief '## Reference' section citing the source document and page."
+        )
+    elif is_comparison:
+        # ── COMPARISON intent ──
+        intent_instructions = (
+            "RESPONSE STRATEGY — COMPARATIVE ANALYSIS:\n"
+            "The user is requesting a comparison between items, regulations, or concepts.\n"
+            "- Structure the response as a clear side-by-side comparative analysis.\n"
+            "- Use headers: ## Comparative Overview, ## Key Differences, ## Similarities (if any), ## Reference.\n"
+            "- Present differences in clearly labeled bullet points with both sides specified.\n"
+            "- Include specific numbers, thresholds, timelines, and penalties for each side.\n"
+            "- Conclude with a brief synthesis of the most significant distinctions."
+        )
+    elif is_listing:
+        # ── LISTING intent ──
+        intent_instructions = (
+            "RESPONSE STRATEGY — COMPREHENSIVE LISTING:\n"
+            "The user is requesting an enumeration or comprehensive list.\n"
+            "- Provide a complete, well-organized list of all relevant items found in the context.\n"
+            "- Use a single header (## ) followed by numbered or bulleted items.\n"
+            "- Each item should include the key detail (article number, name, requirement, etc.).\n"
+            "- Group related items logically if there are many.\n"
+            "- End with a brief '## Reference' section."
+        )
+    elif is_elaborate:
+        # ── ELABORATE / BROAD intent ──
+        intent_instructions = (
+            "RESPONSE STRATEGY — IN-DEPTH COMPREHENSIVE ANALYSIS:\n"
+            "The user is requesting a detailed explanation, elaboration, or broad analysis.\n"
+            "- Provide a THOROUGH, multi-section, deeply structured professional response.\n"
+            "- Use the FULL mandatory section headers from your system instructions.\n"
+            "- Unpack EVERY relevant detail: article numbers, clause text, numerical thresholds, SAR fine amounts, timelines, procedural steps, and compliance conditions.\n"
+            "- Cross-reference multiple sources where relevant.\n"
+            "- Provide practical implications and operational guidance where applicable.\n"
+            "- This response should be comprehensive enough to serve as a reference document."
+        )
+    else:
+        # ── MODERATE / STANDARD intent ──
+        intent_instructions = (
+            "RESPONSE STRATEGY — STRUCTURED PROFESSIONAL ANSWER:\n"
+            "The user is asking a standard regulatory or technical question.\n"
+            "- Provide a well-structured, professional answer with appropriate depth.\n"
+            "- Use 2-3 section headers (## ) to organize the response logically.\n"
+            "- Include all relevant details: articles, clauses, thresholds, penalties, timelines.\n"
+            "- Be thorough but avoid unnecessary padding — every sentence should add value.\n"
+            "- End with source citations."
+        )
+
     prompt = (
         f"Context Documents from NCEC Vector Knowledge Base:\n{context}\n\n"
         f"User Inquiry:\n{question}\n\n"
-        "Execution Instructions:\n"
-        "- Provide an in-depth, highly professional executive answer following the mandatory response structure.\n"
+        f"{intent_instructions}\n\n"
+        "UNIVERSAL RULES (always apply):\n"
         "- Base your analysis STRICTLY and ONLY on the provided Context Documents.\n"
-        "- Extract and detail every relevant Article number, clause, numerical threshold, SAR fine amount, timeline, and procedural condition.\n"
-        "- Synthesize insights across all relevant sources provided.\n"
+        "- Extract and cite every relevant Article number, clause, numerical threshold, SAR fine amount, timeline, and procedural condition.\n"
         "- Format with clear Markdown level-2 section headers (## Header), bullet points (- **Item**: Details...), and double line breaks.\n"
         "- Absolutely NO emojis or special symbols anywhere.\n"
-        "- Maintain an authoritative, formal tone suitable for government legal and technical officers."
+        "- Maintain an authoritative, formal tone suitable for government legal and technical officers.\n"
+        "- Respond in the same language as the user's inquiry."
     )
 
     answer = generate_text(prompt, system, max_tokens=4096)
