@@ -26,14 +26,30 @@ const usage7d = [
 ]
 
 const mdComponents = {
-  p: ({children}: any) => <p className="mb-2 last:mb-0 leading-relaxed whitespace-pre-wrap">{children}</p>,
-  ul: ({children}: any) => <ul className="list-disc list-outside ms-4 mb-2 space-y-1">{children}</ul>,
-  ol: ({children}: any) => <ol className="list-decimal list-outside ms-4 mb-2 space-y-1">{children}</ol>,
-  li: ({children}: any) => <li>{children}</li>,
-  h1: ({children}: any) => <h1 className="font-bold text-lg mb-2 mt-3 text-slate-900">{children}</h1>,
-  h2: ({children}: any) => <h2 className="font-semibold text-base mb-2 mt-3 text-amber-900 border-b border-amber-200/40 pb-1">{children}</h2>,
-  h3: ({children}: any) => <h3 className="font-semibold text-sm mb-2 mt-2 text-slate-800">{children}</h3>,
-  strong: ({children}: any) => <strong className="font-semibold text-amber-800 bg-amber-50/80 px-1 py-0.5 rounded border border-amber-200/50">{children}</strong>,
+  p: ({children}: any) => <p className="mb-2.5 last:mb-0 leading-relaxed whitespace-pre-wrap text-slate-700">{children}</p>,
+  ul: ({children}: any) => <ul className="list-disc list-outside ms-5 mb-3 space-y-1.5 text-slate-700">{children}</ul>,
+  ol: ({children}: any) => <ol className="list-decimal list-outside ms-5 mb-3 space-y-1.5 text-slate-700">{children}</ol>,
+  li: ({children}: any) => <li className="leading-relaxed">{children}</li>,
+  h1: ({children}: any) => (
+    <h1 className="font-bold text-sm sm:text-base my-3.5 px-3.5 py-2 rounded-lg bg-amber-800 text-white shadow-xs tracking-wide">
+      {children}
+    </h1>
+  ),
+  h2: ({children}: any) => (
+    <h2 className="font-bold text-xs sm:text-sm my-3.5 px-3.5 py-2 rounded-lg bg-amber-100/90 text-amber-950 border-s-4 border-amber-600 shadow-2xs tracking-wide">
+      {children}
+    </h2>
+  ),
+  h3: ({children}: any) => (
+    <h3 className="font-semibold text-xs sm:text-sm mb-2 mt-3 text-amber-900 border-b border-amber-200/60 pb-1">
+      {children}
+    </h3>
+  ),
+  strong: ({children}: any) => (
+    <strong className="font-semibold text-amber-950 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200/60">
+      {children}
+    </strong>
+  ),
   em: ({children}: any) => <em className="italic text-slate-600">{children}</em>,
   code: ({children}: any) => <code className="bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5 text-xs text-slate-800 font-mono">{children}</code>
 }
