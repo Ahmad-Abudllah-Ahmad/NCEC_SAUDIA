@@ -150,15 +150,7 @@ export default function LegalAssistant() {
     setTyping(true)
 
     try {
-      setSession((s) => [...s, { role: 'ai', text: '', isTyping: false }])
-
-      const { answer, citations } = await askRAG(q, 'legal', (chunk) => {
-        setSession((s) => {
-          const newS = [...s]
-          newS[newS.length - 1].text += chunk
-          return newS
-        })
-      })
+      const { answer, citations } = await askRAG(q, 'legal')
 
       const legalCitations: LegalCitation[] = citations.map((c) => ({
         doc: c.doc,
@@ -169,13 +161,15 @@ export default function LegalAssistant() {
         references: c.references || [],
       }))
 
-      setSession((s) => {
-        const newS = [...s]
-        const last = newS[newS.length - 1]
-        if (!last.text) last.text = answer
-        last.citations = legalCitations.length ? legalCitations : undefined
-        return newS
-      })
+      setSession((s) => [
+        ...s,
+        {
+          role: 'ai',
+          text: answer,
+          citations: legalCitations.length ? legalCitations : undefined,
+          isTyping: false,
+        },
+      ])
     } catch (err: unknown) {
       const raw = err instanceof Error ? err.message : String(err)
       let detail = raw

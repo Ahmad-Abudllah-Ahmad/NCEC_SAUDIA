@@ -174,23 +174,17 @@ export default function DocAssistant() {
     setTyping(true)
 
     try {
-      setMsgs((m) => [...m, { role: 'ai', text: '', citations: [], isTyping: false }])
+      const { answer, citations } = await askRAG(q, 'document')
 
-      const { answer, citations } = await askRAG(q, 'document', (chunk) => {
-        setMsgs((m) => {
-          const newM = [...m]
-          newM[newM.length - 1].text += chunk
-          return newM
-        })
-      })
-
-      setMsgs((m) => {
-        const newM = [...m]
-        const last = newM[newM.length - 1]
-        if (!last.text) last.text = answer
-        last.citations = citations.length ? citations : []
-        return newM
-      })
+      setMsgs((m) => [
+        ...m,
+        {
+          role: 'ai',
+          text: answer,
+          citations: citations.length ? citations : [],
+          isTyping: false,
+        },
+      ])
     } catch (err: unknown) {
       const raw = err instanceof Error ? err.message : String(err)
       let detail = raw
