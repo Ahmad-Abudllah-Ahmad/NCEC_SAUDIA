@@ -7,7 +7,7 @@ import {
 import { PageHeader, Card, Badge, Button, KpiCard, ProgressBar, Modal } from '../components/ui'
 import { useLang } from '../i18n'
 import { useRole } from '../roles'
-import { extractPdfText } from '../utils/pdfExtractor'
+import { processAndIngestDocument } from '../utils/fileIngest'
 import { globalStore } from '../store'
 
 const weeks = ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7']
@@ -95,16 +95,12 @@ export default function DocReview() {
     setIsExtracting(true)
     setDocName(file.name)
     try {
-      if (file.type === 'application/pdf') {
-        const text = await extractPdfText(file)
-        setExtractedData(text)
-        globalStore.addDocument({ name: file.name, content: text })
-      } else {
-        setExtractedData(`File uploaded: ${file.name}. \nNote: Content extraction is optimized for PDF files.`)
-      }
+      const { text, docName } = await processAndIngestDocument(file, 'Document Review', ['doc-review'])
+      setExtractedData(text)
+      setDocName(docName)
     } catch (err) {
       console.error(err)
-      setExtractedData('Error extracting text from document.')
+      setExtractedData('Error extracting text and generating vectors from review document.')
     } finally {
       setIsExtracting(false)
     }

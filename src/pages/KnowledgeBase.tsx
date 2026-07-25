@@ -6,7 +6,7 @@ import {
 import { PageHeader, Card, Badge, Button, ProgressBar, KpiCard, Modal } from '../components/ui'
 import { useLang } from '../i18n'
 import { useRole } from '../roles'
-import { extractPdfText } from '../utils/pdfExtractor'
+import { processAndIngestDocument } from '../utils/fileIngest'
 import { globalStore, useGlobalDocuments } from '../store'
 
 const weeks = ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7']
@@ -98,18 +98,17 @@ export default function KnowledgeBase() {
     if (!file) return
     setIsExtracting(true)
     try {
-      if (file.type === 'application/pdf') {
-        const text = await extractPdfText(file)
-        setExtractedData(text)
-        setTaggingFile({ file, text })
-      } else {
-        setExtractedData(`File uploaded: ${file.name}. \nNote: Content extraction is optimized for PDF files.`)
-        // Fallback for non-pdf
-        uploadMock(file.name)
-      }
+      const { text, docName } = await processAndIngestDocument(
+        file,
+        draftCat || 'Policies',
+        draftTags ? draftTags.split(',').map((t) => t.trim()).filter(Boolean) : ['knowledge-base']
+      )
+      setExtractedData(text)
+      setTaggingFile({ file, text })
+      uploadMock(docName, draftCat, draftTags ? draftTags.split(',').map((t) => t.trim()).filter(Boolean) : ['knowledge-base'])
     } catch (err) {
       console.error(err)
-      setExtractedData('Error extracting text from document.')
+      setExtractedData('Error extracting text and generating vector embeddings from document.')
     } finally {
       setIsExtracting(false)
     }

@@ -9,7 +9,7 @@ import {
 import { PageHeader, Card, Badge, Button, KpiCard, chartTooltip, Modal } from '../components/ui'
 import { useLang } from '../i18n'
 import { useRole } from '../roles'
-import { extractPdfText } from '../utils/pdfExtractor'
+import { processAndIngestDocument } from '../utils/fileIngest'
 import { globalStore } from '../store'
 
 
@@ -70,17 +70,12 @@ export default function DataAnalysis() {
     if (!file) return
     setIsExtracting(true)
     try {
-      if (file.type === 'application/pdf') {
-        const text = await extractPdfText(file)
-        setExtractedData(text)
-        globalStore.addDocument({ name: file.name, content: text })
-      } else {
-        setExtractedData(`File uploaded: ${file.name}. \nNote: Content extraction is optimized for PDF files.`)
-      }
-      uploadMock(file.name)
+      const { text, docName } = await processAndIngestDocument(file, 'Datasets', ['dataset', 'data-analysis'])
+      setExtractedData(text)
+      uploadMock(docName)
     } catch (err) {
       console.error(err)
-      setExtractedData('Error extracting text from document.')
+      setExtractedData('Error extracting text and generating vectors from data file.')
     } finally {
       setIsExtracting(false)
     }

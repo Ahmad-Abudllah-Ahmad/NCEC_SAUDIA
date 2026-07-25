@@ -10,6 +10,7 @@ import { useLang } from '../i18n'
 import { useRole } from '../roles'
 import { translateText } from '../lib/llm'
 import { askRAG } from '../lib/rag'
+import { processAndIngestDocument } from '../utils/fileIngest'
 
 type Citation = { doc: string; page: number; excerpt: string; references?: string[] }
 
@@ -130,7 +131,38 @@ export default function DocAssistant() {
   const [scope, setScope] = useState<boolean[]>(scopedDocs.map(() => true))
   const [entireKb, setEntireKb] = useState(false)
   const [citationView, setCitationView] = useState<Citation[] | null>(null)
-  const endRef = useRef<HTMLDivElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [isUploading, setIsUploading] = useState(false)
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setIsUploading(true)
+    try {
+      const { text, docName } = await processAndIngestDocument(file, 'DocAssistant', ['chat-upload'])
+      setMsgs((m) => [
+        ...m,
+        {
+          role: 'ai',
+          text: isAr
+            ? `تم رفع وقراءة الوثيقة "${docName}" بنجاح! تم استخراج ${text.length} حرف وحفظها في قاعدة البيانات وتوليد المتجهات بنجاح. يمكنك الآن السؤال عن محتواها.`
+            : `Successfully uploaded and read document "${docName}"! Extracted ${text.length} characters, saved to DB, and generated vector embeddings. You can now ask questions about its content.`,
+          citations: [{ doc: docName, page: 1, excerpt: text.substring(0, 300) }],
+        },
+      ])
+    } catch (err) {
+      console.error(err)
+      setMsgs((m) => [
+        ...m,
+        {
+          role: 'ai',
+          text: isAr ? 'فشل استخراج قراءة الوثيقة وتوليد المتجهات.' : 'Failed to extract document text and generate vectors.',
+        },
+      ])
+    } finally {
+      setIsUploading(false)
+    }
+  }
   
   const [translations, setTranslations] = useState<Record<number, { orig: string; trans: string; showing: 'orig' | 'trans' }>>({})
   const [translating, setTranslating] = useState<Record<number, boolean>>({})
@@ -307,7 +339,22 @@ export default function DocAssistant() {
           {/* Input */}
           {canChat ? (
             <div className="flex items-center gap-2 border border-slate-300 rounded-xl bg-white px-3 py-2 focus-within:border-brand-600/60 transition-colors">
-              <button className="text-slate-400 hover:text-slate-600"><Paperclip size={17} /></button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isUploading}
+                title={isAr ? 'إرفاق وثيقة وقراءتها وحفظها في قاعدة البيانات' : 'Attach PDF/document — read & save to DB with vector embeddings'}
+                className="text-slate-400 hover:text-emerald-600 transition-colors disabled:opacity-50"
+              >
+                {isUploading ? <Loader2 size={17} className="animate-spin text-emerald-600" /> : <Paperclip size={17} />}
+              </button>
+              <input
+                type="file"
+                ref={fileInputRef}
+                onChange={handleFileUpload}
+                accept=".pdf,.doc,.docx,.txt,.csv"
+                className="hidden"
+              />
               <input
                 dir="auto"
                 value={input}

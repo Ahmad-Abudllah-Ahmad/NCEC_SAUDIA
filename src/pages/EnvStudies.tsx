@@ -8,7 +8,7 @@ import { PageHeader, Card, Badge, Button, ProgressBar, ConfidenceRing, KpiCard, 
 import { useLang } from '../i18n'
 import { useRole } from '../roles'
 import { downloadWord, downloadPdf } from '../utils/docExport'
-import { extractPdfText } from '../utils/pdfExtractor'
+import { processAndIngestDocument } from '../utils/fileIngest'
 import { globalStore } from '../store'
 
 
@@ -69,17 +69,12 @@ export default function EnvStudies() {
     if (!file) return
     setIsExtracting(true)
     try {
-      if (file.type === 'application/pdf') {
-        const text = await extractPdfText(file)
-        setExtractedData(text)
-        globalStore.addDocument({ name: file.name, content: text })
-      } else {
-        setExtractedData(`File uploaded: ${file.name}. \nNote: Content extraction is optimized for PDF files.`)
-      }
-      uploadStudy(file.name)
+      const { text, docName } = await processAndIngestDocument(file, 'EIA Studies', ['eia', 'environmental-study'])
+      setExtractedData(text)
+      uploadStudy(docName)
     } catch (err) {
       console.error(err)
-      setExtractedData('Error extracting text from document.')
+      setExtractedData('Error extracting text and generating vectors from study document.')
     } finally {
       setIsExtracting(false)
     }
