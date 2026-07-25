@@ -622,28 +622,68 @@ def run_rag_chat(
             return int(m.group(1))
         return 1
 
-    def _extract_refs(text: str) -> list[str]:
+    def _extract_refs(text: str, ans_text: str = "") -> list[str]:
         refs: list[str] = []
+        
+        # 1) Direct Article matches in chunk text
         for m in re.finditer(
-            r"(?:Article|المادة)\s*\(?\s*(\d+)\s*\)?(?:\s*[:\-–]\s*([^\n.]{5,80}))?",
+            r"(?:Article|المادة)\s*\(?\s*(\d+|\b[ivxlcdm]+\b)\s*\)?(?:\s*[:\-–]\s*([^\n.]{5,100}))?",
             text, re.I,
         ):
-            label = f"Article {m.group(1)}" if "article" in m.group(0).lower() else f"المادة {m.group(1)}"
-            if m.group(2):
-                label += f": {m.group(2).strip()}"
-            refs.append(label)
+            art_num = m.group(1)
+            desc = f": {m.group(2).strip()}" if m.group(2) else ""
+            lbl = f"Article {art_num}" if "article" in m.group(0).lower() else f"المادة {art_num}"
+            refs.append(f"{lbl}{desc}")
+
+        # 2) Direct Clause matches in chunk text
         for m in re.finditer(
-            r"(?:Clause|البند)\s*\(?\s*(\d+)\s*\)?(?:\s*[:\-–]\s*([^\n.]{5,80}))?",
+            r"(?:Clause|البند)\s*\(?\s*(\d+|\b[ivxlcdm]+\b)\s*\)?(?:\s*[:\-–]\s*([^\n.]{5,100}))?",
             text, re.I,
         ):
-            label = f"Clause {m.group(1)}" if "clause" in m.group(0).lower() else f"البند {m.group(1)}"
-            if m.group(2):
-                label += f": {m.group(2).strip()}"
-            refs.append(label)
+            cls_num = m.group(1)
+            desc = f": {m.group(2).strip()}" if m.group(2) else ""
+            lbl = f"Clause {cls_num}" if "clause" in m.group(0).lower() else f"البند {cls_num}"
+            refs.append(f"{lbl}{desc}")
+
+        # 3) Extract statutory citations directly from generated response text
+        if ans_text:
+            for m in re.finditer(
+                r"(?:Article|المادة)\s*\(?\s*(\d+)\s*\)?(?:\s*[:\-–]\s*([^\n.]{5,100}))?",
+                ans_text, re.I,
+            ):
+                art_num = m.group(1)
+                if art_num in text or len(refs) < 2:
+                    desc = f": {m.group(2).strip()}" if m.group(2) else ""
+                    lbl = f"Article {art_num}" if "article" in m.group(0).lower() else f"المادة {art_num}"
+                    refs.append(f"{lbl}{desc}")
+
+            for m in re.finditer(
+                r"(?:Clause|البند)\s*\(?\s*(\d+)\s*\)?(?:\s*[:\-–]\s*([^\n.]{5,100}))?",
+                ans_text, re.I,
+            ):
+                cls_num = m.group(1)
+                if cls_num in text or len(refs) < 2:
+                    desc = f": {m.group(2).strip()}" if m.group(2) else ""
+                    lbl = f"Clause {cls_num}" if "clause" in m.group(0).lower() else f"البند {cls_num}"
+                    refs.append(f"{lbl}{desc}")
+
+        # 4) Fallback: extract key statutory mandate sentences from chunk text
+        if not refs:
+            sentences = re.split(r'[.\n;]', text)
+            for s in sentences:
+                s_clean = s.strip()
+                if 25 <= len(s_clean) <= 120:
+                    if re.search(r"(?:prohibit|shall|must|require|permit|exceed|standard|limit|center|ministry|حظر|يلتزم|يجب|يشترط|مركز|وزارة|ترخيص|معايير|نسبة)", s_clean, re.I):
+                        is_ar = bool(re.search(r"[\u0600-\u06FF]", s_clean))
+                        prefix = "البند التنفيذي" if is_ar else "Statutory Directive"
+                        refs.append(f"{prefix}: {s_clean}")
+                        if len(refs) >= 3:
+                            break
+
         seen = set()
         unique: list[str] = []
         for r in refs:
-            k = r.split(":")[0].strip()
+            k = r.split(":")[0].strip().lower()
             if k not in seen:
                 seen.add(k)
                 unique.append(r)
@@ -657,7 +697,7 @@ def run_rag_chat(
             "lexical": c.get("lexical", 0),
             "source": c.get("source"),
             "page_number": _extract_page(c.get("chunk_text") or ""),
-            "references": _extract_refs(c.get("chunk_text") or ""),
+            "references": _extract_refs(c.get("chunk_text") or "", answer),
         }
         for c in chunks[:8]
     ]
