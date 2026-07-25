@@ -406,6 +406,27 @@ def merge_and_rank(question: str, keyword_chunks: list[dict], vector_chunks: lis
     return merged[:limit]
 
 
+def clean_answer_output(text: str) -> str:
+    if not text:
+        return ""
+    cleaned = re.sub(r"\[Page\s*\d+\]\s*\d+\s+of\s+\d+", "", text, flags=re.I)
+    cleaned = re.sub(r"\[Page\s*\d+\]", "", cleaned, flags=re.I)
+    cleaned = re.sub(r"Page\s*\d+\s+of\s+\d+", "", cleaned, flags=re.I)
+    emoji_pattern = re.compile(
+        r"[\U0001F600-\U0001F64F"
+        r"\U0001F300-\U0001F5FF"
+        r"\U0001F680-\U0001F6FF"
+        r"\U0001F1E0-\U0001F1FF"
+        r"\U0001F900-\U0001F9FF"
+        r"\U0001FA70-\U0001FAFF"
+        r"\u2600-\u26FF"
+        r"\u2700-\u27BF"
+        r"]+", flags=re.UNICODE
+    )
+    cleaned = emoji_pattern.sub("", cleaned)
+    return cleaned.strip()
+
+
 def run_rag_chat(
     question: str,
     mode: str = "document",
@@ -481,14 +502,13 @@ def run_rag_chat(
         "- Base your analysis STRICTLY and ONLY on the provided Context Documents.\n"
         "- Extract and detail every relevant Article number, clause, numerical threshold, SAR fine amount, timeline, and procedural condition.\n"
         "- Synthesize insights across all relevant sources provided.\n"
+        "- Format with clear Markdown level-2 section headers (## Header), bullet points (- **Item**: Details...), and double line breaks.\n"
+        "- Absolutely NO emojis or special symbols anywhere.\n"
         "- Maintain an authoritative, formal tone suitable for government legal and technical officers."
     )
 
     answer = generate_text(prompt, system, max_tokens=4096)
-    answer = clean_chunk(answer)
-    answer = re.sub(r"(\[Page\s*\d+\]\s*)+", "", answer, flags=re.I).strip()
-    # Strip any emojis or decorative symbols if LLM still inserted them
-    answer = re.sub(r'[\U00010000-\U0010ffff\u2600-\u27ff\u1f300-\u1f9ff\u2600-\u26ff\u2700-\u27bf]', '', answer).strip()
+    answer = clean_answer_output(answer)
 
     citations = [
         {
