@@ -89,13 +89,27 @@ export default function DocReview() {
   const [extractedData, setExtractedData] = useState<string | null>(null)
   const [isExtracting, setIsExtracting] = useState(false)
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const [tagModalFile, setTagModalFile] = useState<File | null>(null)
+  const [customTagsInput, setCustomTagsInput] = useState('')
+
+  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
-    setIsExtracting(true)
     setDocName(file.name)
+    setTagModalFile(file)
+  }
+
+  const handleSaveAndIngest = async () => {
+    if (!tagModalFile) return
+    const file = tagModalFile
+    const parsedTags = customTagsInput.split(',').map((t) => t.trim()).filter(Boolean)
+    const finalTags = parsedTags.length > 0 ? parsedTags : ['doc-review', 'compliance']
+
+    setIsExtracting(true)
+    setTagModalFile(null)
+
     try {
-      const { text, docName } = await processAndIngestDocument(file, 'Document Review', ['doc-review'])
+      const { text, docName } = await processAndIngestDocument(file, 'Document Review', finalTags)
       setExtractedData(text)
       setDocName(docName)
     } catch (err) {
@@ -103,6 +117,7 @@ export default function DocReview() {
       setExtractedData('Error extracting text and generating vectors from review document.')
     } finally {
       setIsExtracting(false)
+      setCustomTagsInput('')
     }
   }
 
@@ -260,7 +275,7 @@ export default function DocReview() {
                {isExtracting ? <Loader2 size={14} className="animate-spin" /> : <UploadCloud size={14} />}
                {isAr ? 'رفع ملف (اختياري)' : 'Upload File (Optional)'}
              </Button>
-             <input type="file" className="hidden" ref={fileInputRef} onChange={handleFileChange} accept=".pdf,.doc,.docx" />
+             <input type="file" className="hidden" ref={fileInputRef} onChange={handleFileSelected} accept=".pdf,.doc,.docx" />
           </div>
           <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-[11px] text-slate-500 leading-relaxed">
             {isAr
@@ -287,6 +302,40 @@ export default function DocReview() {
         </div>
         <div className="flex justify-end mt-4">
           <Button onClick={() => setExtractedData(null)}>{isAr ? 'إغلاق' : 'Close'}</Button>
+        </div>
+      </Modal>
+
+      {/* Manual Tagging & Ingest Modal */}
+      <Modal
+        open={tagModalFile !== null}
+        onClose={() => setTagModalFile(null)}
+        title={isAr ? 'إدخال وسوم الوثيقة والحفظ' : 'Tag & Ingest Review Document'}
+        subtitle={tagModalFile?.name}
+        maxW="max-w-md"
+      >
+        <div className="space-y-4 my-2">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              {isAr ? 'إدخال الوسوم يدوياً (مفصولة بفاصلة)' : 'Enter Manual Tags (comma separated)'}
+            </label>
+            <input
+              type="text"
+              placeholder={isAr ? 'مثال: مراجعة, امتثال, 2026, عاجل' : 'e.g. review, compliance, 2026, urgent'}
+              value={customTagsInput}
+              onChange={(e) => setCustomTagsInput(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg p-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"
+              dir="auto"
+            />
+            <p className="text-[11px] text-slate-400 mt-1">
+              {isAr
+                ? 'سيتم حفظ هذه الوسوم يدوياً في قاعدة بيانات Supabase وتوليد المتجهات لها.'
+                : 'These custom tags will be saved into Supabase DB and vectorized.'}
+            </p>
+          </div>
+        </div>
+        <div className="mt-6 flex justify-end gap-2">
+          <Button variant="outline" onClick={() => setTagModalFile(null)}>{isAr ? 'إلغاء' : 'Cancel'}</Button>
+          <Button onClick={handleSaveAndIngest}>{isAr ? 'حفظ وتوليد المتجهات' : 'Save & Generate Vectors'}</Button>
         </div>
       </Modal>
     </div>

@@ -132,22 +132,35 @@ export default function DocAssistant() {
   const [entireKb, setEntireKb] = useState(false)
   const [citationView, setCitationView] = useState<Citation[] | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const [isUploading, setIsUploading] = useState(false)
+  const [tagModalFile, setTagModalFile] = useState<File | null>(null)
+  const [docCategory, setDocCategory] = useState('DocAssistant')
+  const [docTagsInput, setDocTagsInput] = useState('')
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
+    setTagModalFile(file)
+  }
+
+  const handleSaveAndIngest = async () => {
+    if (!tagModalFile) return
+    const file = tagModalFile
+    const parsedTags = docTagsInput.split(',').map((t) => t.trim()).filter(Boolean)
+    const finalTags = parsedTags.length > 0 ? parsedTags : ['chat-upload', 'doc-assistant']
+
     setIsUploading(true)
+    setTagModalFile(null)
+
     try {
-      const { text, docName } = await processAndIngestDocument(file, 'DocAssistant', ['chat-upload'])
+      const { text, docName } = await processAndIngestDocument(file, docCategory, finalTags)
       setMsgs((m) => [
         ...m,
         {
           role: 'ai',
           text: isAr
-            ? `تم رفع وقراءة الوثيقة "${docName}" بنجاح! تم استخراج ${text.length} حرف وحفظها في قاعدة البيانات وتوليد المتجهات بنجاح. يمكنك الآن السؤال عن محتواها.`
-            : `Successfully uploaded and read document "${docName}"! Extracted ${text.length} characters, saved to DB, and generated vector embeddings. You can now ask questions about its content.`,
-          citations: [{ doc: docName, page: 1, excerpt: text.substring(0, 300) }],
+            ? `تم رفع وقراءة الوثيقة "${docName}" بنجاح!\n• الوسوم: ${finalTags.join(', ')}\n• الفئة: ${docCategory}\n• تم استخراج ${text.length} حرف وحفظها في قاعدة البيانات وتوليد المتجهات بنجاح.`
+            : `Successfully uploaded and read document "${docName}"!\n• Tags: ${finalTags.join(', ')}\n• Category: ${docCategory}\n• Extracted ${text.length} characters, saved to DB & generated vector embeddings.`,
+          citations: [{ doc: docName, page: 1, excerpt: text.substring(0, 300), references: finalTags.map((t) => `Tag: ${t}`) }],
         },
       ])
     } catch (err) {
@@ -161,6 +174,7 @@ export default function DocAssistant() {
       ])
     } finally {
       setIsUploading(false)
+      setDocTagsInput('')
     }
   }
   
@@ -351,7 +365,7 @@ export default function DocAssistant() {
               <input
                 type="file"
                 ref={fileInputRef}
-                onChange={handleFileUpload}
+                onChange={handleFileSelected}
                 accept=".pdf,.doc,.docx,.txt,.csv"
                 className="hidden"
               />
@@ -511,6 +525,55 @@ export default function DocAssistant() {
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Manual Tagging & Ingest Modal */}
+      <Modal
+        open={tagModalFile !== null}
+        onClose={() => setTagModalFile(null)}
+        title={isAr ? 'إدخال الوسوم وحفظ الوثيقة' : 'Tag & Ingest Document to DB'}
+        subtitle={tagModalFile?.name}
+        maxW="max-w-md"
+      >
+        <div className="space-y-4 my-2">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">{isAr ? 'الفئة' : 'Category'}</label>
+            <select
+              value={docCategory}
+              onChange={(e) => setDocCategory(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg p-2 text-sm focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none"
+              dir="auto"
+            >
+              <option value="DocAssistant">DocAssistant</option>
+              <option value="Policies">Policies / السياسات</option>
+              <option value="Technical">Technical / الفنية</option>
+              <option value="Legal">Legal / النظامية</option>
+              <option value="Reports">Reports / التقارير</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              {isAr ? 'إدخال الوسوم يدوياً (مفصولة بفاصلة)' : 'Enter Manual Tags (comma separated)'}
+            </label>
+            <input
+              type="text"
+              placeholder={isAr ? 'مثال: هواء, 2026, معايير, عاجل' : 'e.g. air-quality, 2026, standards, urgent'}
+              value={docTagsInput}
+              onChange={(e) => setDocTagsInput(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg p-2 text-sm focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none"
+              dir="auto"
+            />
+            <p className="text-[11px] text-slate-400 mt-1">
+              {isAr
+                ? 'سيتم حفظ هذه الوسوم يدوياً في قاعدة بيانات Supabase وتوليد المتجهات لها.'
+                : 'These custom tags will be saved into Supabase DB and vectorized.'}
+            </p>
+          </div>
+        </div>
+        <div className="mt-6 flex justify-end gap-2">
+          <Button variant="outline" onClick={() => setTagModalFile(null)}>{isAr ? 'إلغاء' : 'Cancel'}</Button>
+          <Button onClick={handleSaveAndIngest}>{isAr ? 'حفظ وتوليد المتجهات' : 'Save & Generate Vectors'}</Button>
+        </div>
       </Modal>
     </div>
   )

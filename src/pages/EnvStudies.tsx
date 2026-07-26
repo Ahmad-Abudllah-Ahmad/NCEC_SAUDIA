@@ -64,12 +64,26 @@ export default function EnvStudies() {
   const [extractedData, setExtractedData] = useState<string | null>(null)
   const [isExtracting, setIsExtracting] = useState(false)
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const [tagModalFile, setTagModalFile] = useState<File | null>(null)
+  const [customTagsInput, setCustomTagsInput] = useState('')
+
+  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
+    setTagModalFile(file)
+  }
+
+  const handleSaveAndIngest = async () => {
+    if (!tagModalFile) return
+    const file = tagModalFile
+    const parsedTags = customTagsInput.split(',').map((t) => t.trim()).filter(Boolean)
+    const finalTags = parsedTags.length > 0 ? parsedTags : ['eia', 'environmental-study']
+
     setIsExtracting(true)
+    setTagModalFile(null)
+
     try {
-      const { text, docName } = await processAndIngestDocument(file, 'EIA Studies', ['eia', 'environmental-study'])
+      const { text, docName } = await processAndIngestDocument(file, 'EIA Studies', finalTags)
       setExtractedData(text)
       uploadStudy(docName)
     } catch (err) {
@@ -77,6 +91,7 @@ export default function EnvStudies() {
       setExtractedData('Error extracting text and generating vectors from study document.')
     } finally {
       setIsExtracting(false)
+      setCustomTagsInput('')
     }
   }
 
@@ -125,7 +140,7 @@ export default function EnvStudies() {
               {isExtracting ? <Loader2 size={14} className="animate-spin" /> : <UploadCloud size={14} />}
               {isAr ? 'رفع دراسة' : 'Upload Study'}
             </Button>
-            <input type="file" className="hidden" ref={fileInputRef} onChange={handleFileChange} accept=".pdf,.doc,.docx" />
+            <input type="file" className="hidden" ref={fileInputRef} onChange={handleFileSelected} accept=".pdf,.doc,.docx" />
           </>
         }
       />
@@ -248,6 +263,40 @@ export default function EnvStudies() {
         </div>
         <div className="flex justify-end mt-4">
           <Button onClick={() => setExtractedData(null)}>{isAr ? 'إغلاق' : 'Close'}</Button>
+        </div>
+      </Modal>
+
+      {/* Manual Tagging & Ingest Modal */}
+      <Modal
+        open={tagModalFile !== null}
+        onClose={() => setTagModalFile(null)}
+        title={isAr ? 'إدخال وسوم الدراسة والحفظ' : 'Tag & Ingest Study Document'}
+        subtitle={tagModalFile?.name}
+        maxW="max-w-md"
+      >
+        <div className="space-y-4 my-2">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              {isAr ? 'إدخال الوسوم يدوياً (مفصولة بفاصلة)' : 'Enter Manual Tags (comma separated)'}
+            </label>
+            <input
+              type="text"
+              placeholder={isAr ? 'مثال: eia, ساحل, البحر_الأحمر, 2026' : 'e.g. eia, coastal, red-sea, 2026'}
+              value={customTagsInput}
+              onChange={(e) => setCustomTagsInput(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg p-2 text-sm focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none"
+              dir="auto"
+            />
+            <p className="text-[11px] text-slate-400 mt-1">
+              {isAr
+                ? 'سيتم حفظ هذه الوسوم يدوياً في قاعدة بيانات Supabase وتوليد المتجهات لها.'
+                : 'These custom tags will be saved into Supabase DB and vectorized.'}
+            </p>
+          </div>
+        </div>
+        <div className="mt-6 flex justify-end gap-2">
+          <Button variant="outline" onClick={() => setTagModalFile(null)}>{isAr ? 'إلغاء' : 'Cancel'}</Button>
+          <Button onClick={handleSaveAndIngest}>{isAr ? 'حفظ وتوليد المتجهات' : 'Save & Generate Vectors'}</Button>
         </div>
       </Modal>
     </div>

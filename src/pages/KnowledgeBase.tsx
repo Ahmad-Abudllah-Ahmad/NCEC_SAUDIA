@@ -6,6 +6,7 @@ import {
 import { PageHeader, Card, Badge, Button, ProgressBar, KpiCard, Modal } from '../components/ui'
 import { useLang } from '../i18n'
 import { useRole } from '../roles'
+import { extractPdfText } from '../utils/pdfExtractor'
 import { processAndIngestDocument } from '../utils/fileIngest'
 import { globalStore, useGlobalDocuments } from '../store'
 
@@ -98,37 +99,41 @@ export default function KnowledgeBase() {
     if (!file) return
     setIsExtracting(true)
     try {
-      const { text, docName } = await processAndIngestDocument(
-        file,
-        draftCat || 'Policies',
-        draftTags ? draftTags.split(',').map((t) => t.trim()).filter(Boolean) : ['knowledge-base']
-      )
+      let text = ''
+      if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+        text = await extractPdfText(file)
+      } else {
+        text = await file.text().catch(() => '')
+      }
+      if (!text || text.trim().length < 5) {
+        text = `[Document: ${file.name}]\nUploaded on ${new Date().toLocaleString()}`
+      }
       setExtractedData(text)
       setTaggingFile({ file, text })
-      uploadMock(docName, draftCat, draftTags ? draftTags.split(',').map((t) => t.trim()).filter(Boolean) : ['knowledge-base'])
     } catch (err) {
       console.error(err)
-      setExtractedData('Error extracting text and generating vector embeddings from document.')
+      setExtractedData('Error extracting text from document.')
     } finally {
       setIsExtracting(false)
     }
   }
 
-  const handleSaveDocument = () => {
+  const handleSaveDocument = async () => {
     if (!taggingFile) return
-    const tagsArray = draftTags.split(',').map(t => t.trim()).filter(Boolean)
-    
-    globalStore.addDocument({
-      name: taggingFile.file.name,
-      content: taggingFile.text,
-      category: draftCat,
-      tags: tagsArray
-    })
-    
-    uploadMock(taggingFile.file.name, draftCat, tagsArray)
-    setTaggingFile(null)
-    setDraftCat('Policies')
-    setDraftTags('')
+    const tagsArray = draftTags.split(',').map((t) => t.trim()).filter(Boolean)
+    const finalTags = tagsArray.length > 0 ? tagsArray : ['knowledge-base']
+    setIsExtracting(true)
+    try {
+      await processAndIngestDocument(taggingFile.file, draftCat || 'Policies', finalTags)
+      uploadMock(taggingFile.file.name, draftCat, finalTags)
+    } catch (err) {
+      console.error('Failed to ingest document:', err)
+    } finally {
+      setIsExtracting(false)
+      setTaggingFile(null)
+      setDraftCat('Policies')
+      setDraftTags('')
+    }
   }
 
   const uploadMock = (uploadedName?: string, cat?: string, tags?: string[]) => {
