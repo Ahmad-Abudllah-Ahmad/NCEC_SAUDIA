@@ -66,6 +66,7 @@ export default function DataAnalysis() {
   const [isExtracting, setIsExtracting] = useState(false)
 
   const [tagModalFile, setTagModalFile] = useState<File | null>(null)
+  const [dataCat, setDataCat] = useState('Datasets')
   const [customTagsInput, setCustomTagsInput] = useState('')
 
   const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -84,7 +85,7 @@ export default function DataAnalysis() {
     setTagModalFile(null)
 
     try {
-      const { text, docName } = await processAndIngestDocument(file, 'Datasets', finalTags)
+      const { text, docName } = await processAndIngestDocument(file, dataCat || 'Datasets', finalTags)
       setExtractedData(text)
       uploadMock(docName)
     } catch (err) {
@@ -255,37 +256,45 @@ export default function DataAnalysis() {
         </div>
       </Modal>
 
-      {/* Manual Tagging & Ingest Modal */}
+      {/* Categorize & Tag Document Modal */}
       <Modal
         open={tagModalFile !== null}
         onClose={() => setTagModalFile(null)}
-        title={isAr ? 'إدخال وسوم مجموعة البيانات والحفظ' : 'Tag & Ingest Dataset File'}
+        title={isAr ? 'تصنيف وإضافة وسوم للوثيقة' : 'Categorize & Tag Document'}
         subtitle={tagModalFile?.name}
         maxW="max-w-md"
       >
         <div className="space-y-4 my-2">
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              {isAr ? 'إدخال الوسوم يدوياً (مفصولة بفاصلة)' : 'Enter Manual Tags (comma separated)'}
-            </label>
+            <label className="block text-xs font-medium text-slate-700 mb-1">{isAr ? 'الفئة' : 'Category'}</label>
+            <select
+              value={dataCat}
+              onChange={(e) => setDataCat(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg p-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"
+              dir="auto"
+            >
+              <option value="Datasets">{isAr ? 'مجموعات البيانات' : 'Datasets'}</option>
+              <option value="Policies">{isAr ? 'السياسات والتعاميم' : 'Policies'}</option>
+              <option value="Regulations">{isAr ? 'اللوائح التنفيذية' : 'Regulations'}</option>
+              <option value="Technical">{isAr ? 'المعايير الفنية' : 'Technical'}</option>
+              <option value="Permits">{isAr ? 'التصاريح والتراخيص' : 'Permits'}</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">{isAr ? 'الوسوم (مفصولة بفاصلة)' : 'Tags (comma separated)'}</label>
             <input
               type="text"
-              placeholder={isAr ? 'مثال: بيانات, تلوث, 2026, انبعاثات' : 'e.g. dataset, pollution, 2026, emissions'}
+              placeholder={isAr ? 'مثال: تقرير, 2026, عاجل' : 'e.g. report, 2026, urgent'}
               value={customTagsInput}
               onChange={(e) => setCustomTagsInput(e.target.value)}
               className="w-full border border-slate-300 rounded-lg p-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"
               dir="auto"
             />
-            <p className="text-[11px] text-slate-400 mt-1">
-              {isAr
-                ? 'سيتم حفظ هذه الوسوم يدوياً في قاعدة بيانات Supabase وتوليد المتجهات لها.'
-                : 'These custom tags will be saved into Supabase DB and vectorized.'}
-            </p>
           </div>
         </div>
         <div className="mt-6 flex justify-end gap-2">
           <Button variant="outline" onClick={() => setTagModalFile(null)}>{isAr ? 'إلغاء' : 'Cancel'}</Button>
-          <Button onClick={handleSaveAndIngest}>{isAr ? 'حفظ وتوليد المتجهات' : 'Save & Generate Vectors'}</Button>
+          <Button onClick={handleSaveAndIngest}>{isAr ? 'حفظ الوثيقة' : 'Save Document'}</Button>
         </div>
       </Modal>
     </div>

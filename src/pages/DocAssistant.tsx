@@ -527,11 +527,11 @@ export default function DocAssistant() {
         )}
       </Modal>
 
-      {/* Manual Tagging & Ingest Modal */}
+      {/* Categorize & Tag Document Modal */}
       <Modal
         open={tagModalFile !== null}
         onClose={() => setTagModalFile(null)}
-        title={isAr ? 'إدخال الوسوم وحفظ الوثيقة' : 'Tag & Ingest Document to DB'}
+        title={isAr ? 'تصنيف وإضافة وسوم للوثيقة' : 'Categorize & Tag Document'}
         subtitle={tagModalFile?.name}
         maxW="max-w-md"
       >
@@ -541,38 +541,32 @@ export default function DocAssistant() {
             <select
               value={docCategory}
               onChange={(e) => setDocCategory(e.target.value)}
-              className="w-full border border-slate-300 rounded-lg p-2 text-sm focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none"
+              className="w-full border border-slate-300 rounded-lg p-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"
               dir="auto"
             >
+              <option value="Policies">{isAr ? 'السياسات والتعاميم' : 'Policies'}</option>
+              <option value="Regulations">{isAr ? 'اللوائح التنفيذية' : 'Regulations'}</option>
+              <option value="EIA">{isAr ? 'دراسات الأثر البيئي' : 'EIA Studies'}</option>
+              <option value="Technical">{isAr ? 'المعايير الفنية' : 'Technical'}</option>
+              <option value="Permits">{isAr ? 'التصاريح والتراخيص' : 'Permits'}</option>
               <option value="DocAssistant">DocAssistant</option>
-              <option value="Policies">Policies / السياسات</option>
-              <option value="Technical">Technical / الفنية</option>
-              <option value="Legal">Legal / النظامية</option>
-              <option value="Reports">Reports / التقارير</option>
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              {isAr ? 'إدخال الوسوم يدوياً (مفصولة بفاصلة)' : 'Enter Manual Tags (comma separated)'}
-            </label>
+            <label className="block text-xs font-medium text-slate-700 mb-1">{isAr ? 'الوسوم (مفصولة بفاصلة)' : 'Tags (comma separated)'}</label>
             <input
               type="text"
-              placeholder={isAr ? 'مثال: هواء, 2026, معايير, عاجل' : 'e.g. air-quality, 2026, standards, urgent'}
+              placeholder={isAr ? 'مثال: تقرير, 2026, عاجل' : 'e.g. report, 2026, urgent'}
               value={docTagsInput}
               onChange={(e) => setDocTagsInput(e.target.value)}
-              className="w-full border border-slate-300 rounded-lg p-2 text-sm focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none"
+              className="w-full border border-slate-300 rounded-lg p-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"
               dir="auto"
             />
-            <p className="text-[11px] text-slate-400 mt-1">
-              {isAr
-                ? 'سيتم حفظ هذه الوسوم يدوياً في قاعدة بيانات Supabase وتوليد المتجهات لها.'
-                : 'These custom tags will be saved into Supabase DB and vectorized.'}
-            </p>
           </div>
         </div>
         <div className="mt-6 flex justify-end gap-2">
           <Button variant="outline" onClick={() => setTagModalFile(null)}>{isAr ? 'إلغاء' : 'Cancel'}</Button>
-          <Button onClick={handleSaveAndIngest}>{isAr ? 'حفظ وتوليد المتجهات' : 'Save & Generate Vectors'}</Button>
+          <Button onClick={handleSaveAndIngest}>{isAr ? 'حفظ الوثيقة' : 'Save Document'}</Button>
         </div>
       </Modal>
     </div>
