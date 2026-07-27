@@ -88,33 +88,69 @@ export default function KnowledgeBase() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [extractedData, setExtractedData] = useState<string | null>(null)
   const [isExtracting, setIsExtracting] = useState(false)
+  const [extractProgress, setExtractProgress] = useState(0)
+  const [isDragging, setIsDragging] = useState(false)
   
-  // Tagging State
-  const [taggingFile, setTaggingFile] = useState<{ file: File, text: string } | null>(null)
+  // Viewing & Tagging State
+  const [viewingDoc, setViewingDoc] = useState<{ file?: File; name: string; text: string; cat: string; tags: string[] } | null>(null)
+  const [taggingFile, setTaggingFile] = useState<{ file?: File; name: string; text: string } | null>(null)
   const [draftCat, setDraftCat] = useState('Policies')
   const [draftTags, setDraftTags] = useState('')
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
+  const handleProcessFile = async (file: File) => {
     setIsExtracting(true)
+    setExtractProgress(15)
     try {
+      setExtractProgress(45)
       let text = ''
       if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
         text = await extractPdfText(file)
       } else {
         text = await file.text().catch(() => '')
       }
+      setExtractProgress(85)
       if (!text || text.trim().length < 5) {
         text = `[Document: ${file.name}]\nUploaded on ${new Date().toLocaleString()}`
       }
+      setExtractProgress(100)
+      setViewingDoc({
+        file,
+        name: file.name,
+        text,
+        cat: 'Policies',
+        tags: ['new-upload']
+      })
       setExtractedData(text)
-      setTaggingFile({ file, text })
     } catch (err) {
       console.error(err)
       setExtractedData('Error extracting text from document.')
     } finally {
       setIsExtracting(false)
+      setExtractProgress(0)
+    }
+  }
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    await handleProcessFile(file)
+  }
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault()
+    setIsDragging(true)
+  }
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault()
+    setIsDragging(false)
+  }
+
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault()
+    setIsDragging(false)
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      await handleProcessFile(e.dataTransfer.files[0])
     }
   }
 
@@ -124,8 +160,17 @@ export default function KnowledgeBase() {
     const finalTags = tagsArray.length > 0 ? tagsArray : ['knowledge-base']
     setIsExtracting(true)
     try {
-      await processAndIngestDocument(taggingFile.file, draftCat || 'Policies', finalTags)
-      uploadMock(taggingFile.file.name, draftCat, finalTags)
+      if (taggingFile.file) {
+        await processAndIngestDocument(taggingFile.file, draftCat || 'Policies', finalTags)
+      } else {
+        await globalStore.addDocument({
+          name: taggingFile.name,
+          content: taggingFile.text,
+          category: draftCat || 'Policies',
+          tags: finalTags
+        })
+      }
+      uploadMock(taggingFile.name, draftCat, finalTags)
     } catch (err) {
       console.error('Failed to ingest document:', err)
     } finally {
@@ -182,13 +227,20 @@ export default function KnowledgeBase() {
       {/* Upload zone */}
       <button
         onClick={() => fileInputRef.current?.click()}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
         disabled={!canUpload || isExtracting}
         title={canUpload ? undefined : t('requiresPermission')}
-        className={`card w-full border-dashed border-2 border-slate-300 transition-colors p-6 mb-5 text-center group ${
-          canUpload && !isExtracting ? 'hover:border-brand-600/60 cursor-pointer' : 'opacity-50 cursor-not-allowed'
+        className={`card w-full border-dashed border-2 transition-all p-6 mb-4 text-center group ${
+          isDragging
+            ? 'border-brand-500 bg-brand-50/50 scale-[0.99]'
+            : canUpload && !isExtracting
+            ? 'border-slate-300 hover:border-brand-600/60 cursor-pointer'
+            : 'opacity-50 cursor-not-allowed border-slate-300'
         }`}
       >
-        <UploadCloud size={28} className="mx-auto text-slate-400 group-hover:text-brand-600 transition-colors" />
+        <UploadCloud size={28} className={`mx-auto text-slate-400 group-hover:text-brand-600 transition-transform ${isDragging ? 'scale-110 text-brand-600' : ''}`} />
         <p className="text-sm text-slate-600 mt-2 font-medium">
           {isAr ? 'اسحب وأفلت الملفات هنا — PDF, Word, Excel, صور ممسوحة ضوئياً' : 'Drag & drop files — PDF, Word, Excel, scanned images'}
         </p>
@@ -198,6 +250,20 @@ export default function KnowledgeBase() {
             : `${role.id} — ${t('requiresPermission')}`}
         </p>
       </button>
+
+      {/* Progress Bar Banner when uploading/extracting */}
+      {isExtracting && (
+        <div className="card p-4 mb-5 border-amber-300 bg-amber-50/60 space-y-2">
+          <div className="flex items-center justify-between text-xs font-semibold text-amber-900">
+            <span className="flex items-center gap-2">
+              <Loader2 size={15} className="animate-spin text-amber-600" />
+              {isAr ? 'جاري معالجة واستخراج بيانات الوثيقة...' : 'Processing and extracting document text...'}
+            </span>
+            <span>{extractProgress || 45}%</span>
+          </div>
+          <ProgressBar value={extractProgress || 45} tone="amber" />
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
         {/* Categories */}
@@ -225,14 +291,19 @@ export default function KnowledgeBase() {
             return (
               <div 
                 key={d.name} 
-                className="card card-hover p-4 flex flex-wrap items-center gap-4 cursor-pointer"
+                className="card card-hover p-4 flex flex-wrap items-center gap-4 cursor-pointer border border-slate-200/80 shadow-xs hover:border-brand-500/40 transition-all"
                 onClick={() => {
-                  if (d.content) setExtractedData(d.content)
-                  else setExtractedData(isAr ? 'لا يوجد نص مستخرج لهذه الوثيقة (وثيقة تجريبية).' : 'No extracted text available for this document (mock document).')
+                  setViewingDoc({
+                    name: d.name,
+                    text: d.content || (isAr ? 'لا يوجد نص مستخرج لهذه الوثيقة (وثيقة تجريبية).' : 'No extracted text available for this document (mock document).'),
+                    cat: d.cat,
+                    tags: d.tags
+                  })
+                  setExtractedData(d.content || (isAr ? 'لا يوجد نص مستخرج لهذه الوثيقة (وثيقة تجريبية).' : 'No extracted text available for this document (mock document).'))
                 }}
               >
-                <div className={`p-2.5 rounded-lg bg-slate-50 border border-slate-200 ${typeColor(d.type)}`}>
-                  <Icon size={20} />
+                <div className={`p-2.5 rounded-lg bg-rose-50 border border-rose-100 ${typeColor(d.type)}`}>
+                  <Icon size={20} className="text-rose-500" />
                 </div>
                 <div className="flex-1 min-w-[220px]">
                   <p className="text-sm font-semibold text-slate-900 leading-snug" dir="auto">{d.name}</p>
@@ -262,26 +333,37 @@ export default function KnowledgeBase() {
         </div>
       </div>
 
+      {/* Extracted Data View Modal with Save & Cancel buttons */}
       <Modal
         open={!!extractedData}
         onClose={() => setExtractedData(null)}
-        title={isAr ? 'البيانات المستخرجة' : 'Extracted Data'}
-        subtitle={isAr ? 'البيانات النصية المستخرجة من المستند المرفوع' : 'Text data extracted from the uploaded document'}
+        title={isAr ? 'معاينة البيانات المستخرجة' : 'Extracted Data View'}
+        subtitle={viewingDoc?.name || (isAr ? 'البيانات النصية المستخرجة من المستند المرفوع' : 'Text data extracted from the uploaded document')}
       >
-        <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 max-h-96 overflow-y-auto whitespace-pre-wrap text-xs text-slate-700">
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 max-h-96 overflow-y-auto whitespace-pre-wrap text-xs text-slate-700 font-mono leading-relaxed">
           {extractedData}
         </div>
-        <div className="mt-6 flex justify-end">
-          <Button onClick={() => setExtractedData(null)}>{isAr ? 'إغلاق' : 'Close'}</Button>
+        <div className="mt-6 flex justify-end gap-2">
+          <Button variant="outline" onClick={() => setExtractedData(null)}>{isAr ? 'إلغاء' : 'Cancel'}</Button>
+          <Button onClick={() => {
+            const currentName = viewingDoc?.name || 'Document.pdf'
+            const currentText = extractedData || ''
+            setDraftCat(viewingDoc?.cat || 'Policies')
+            setDraftTags((viewingDoc?.tags || ['uploaded']).join(', '))
+            setTaggingFile({ file: viewingDoc?.file, name: currentName, text: currentText })
+            setExtractedData(null)
+          }}>
+            {isAr ? 'حفظ الوثيقة' : 'Save Document'}
+          </Button>
         </div>
       </Modal>
 
-      {/* Manual Tagging Modal */}
+      {/* Categorize & Tag Document Modal */}
       <Modal
         open={taggingFile !== null}
         onClose={() => setTaggingFile(null)}
         title={isAr ? 'تصنيف وإضافة وسوم للوثيقة' : 'Categorize & Tag Document'}
-        subtitle={taggingFile?.file.name}
+        subtitle={taggingFile?.name}
         maxW="max-w-md"
       >
         <div className="space-y-4 my-2">

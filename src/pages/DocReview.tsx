@@ -295,14 +295,22 @@ export default function DocReview() {
       <Modal
         open={!!extractedData}
         onClose={() => setExtractedData(null)}
-        title={isAr ? 'البيانات المستخرجة' : 'Extracted Data'}
-        subtitle={isAr ? 'البيانات النصية المستخرجة من المستند المرفوع' : 'Text data extracted from the uploaded document'}
+        title={isAr ? 'معاينة البيانات المستخرجة' : 'Extracted Data View'}
+        subtitle={docName || (isAr ? 'البيانات النصية المستخرجة من المستند المرفوع' : 'Text data extracted from the uploaded document')}
       >
-        <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 max-h-96 overflow-y-auto whitespace-pre-wrap text-xs text-slate-700">
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 max-h-96 overflow-y-auto whitespace-pre-wrap text-xs text-slate-700 font-mono leading-relaxed">
           {extractedData}
         </div>
-        <div className="flex justify-end mt-4">
-          <Button onClick={() => setExtractedData(null)}>{isAr ? 'إغلاق' : 'Close'}</Button>
+        <div className="flex justify-end gap-2 mt-4">
+          <Button variant="outline" onClick={() => setExtractedData(null)}>{isAr ? 'إلغاء' : 'Cancel'}</Button>
+          <Button onClick={() => {
+            if (!tagModalFile) {
+              setTagModalFile(new File([extractedData || ''], docName || 'Review_Document.pdf', { type: 'application/pdf' }))
+            }
+            setExtractedData(null)
+          }}>
+            {isAr ? 'حفظ الوثيقة' : 'Save Document'}
+          </Button>
         </div>
       </Modal>
 
