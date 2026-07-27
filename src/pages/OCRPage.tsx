@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef } from 'react'
 import {
   ScanText, UploadCloud, FileImage, Table2, Languages,
-  Clock, Cpu, FileText, CheckCircle2, Play, Trash2, Copy, Check
+  Clock, Cpu, FileText, CheckCircle2, Play, Trash2, Copy, Check, Save
 } from 'lucide-react'
 import { PageHeader, Card, KpiCard, ProgressBar, Button, Modal } from '../components/ui'
 import { useLang } from '../i18n'
 import { useRole } from '../roles'
+import { globalStore } from '../store'
 
 type Job = {
   id: string
@@ -65,6 +66,14 @@ export default function OCRPage() {
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const [activePage, setActivePage] = useState(1)
+
+  // OCR Categorize & Tag Document modal state
+  const [ocrTagJobId, setOcrTagJobId] = useState<string | null>(null)
+  const [ocrTagJobName, setOcrTagJobName] = useState('')
+  const [ocrCat, setOcrCat] = useState('Policies')
+  const [ocrTagsInput, setOcrTagsInput] = useState('')
+  const [ocrSaving, setOcrSaving] = useState(false)
+  const savedJobsRef = useRef<Set<string>>(new Set())
   const [ocrLoadingPage, setOcrLoadingPage] = useState<string | null>(null)
   const [extractedTexts, setExtractedTexts] = useState<Record<string, string[]>>({})
   const [ocrPageProgress, setOcrPageProgress] = useState<Record<string, number>>({})
@@ -1333,11 +1342,99 @@ Legacy Lab Data Appendices - Page ${page}
               </div>
             </div>
 
-            <div className="flex justify-end pt-2">
+            <div className="flex justify-end gap-2 pt-2">
+              {previewJob && previewJob.status === 'completed' && previewJob.fileUrl && !savedJobsRef.current.has(previewJob.id) && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setOcrTagJobId(previewJob.id)
+                    setOcrTagJobName(previewJob.name)
+                    setOcrCat('Policies')
+                    setOcrTagsInput('')
+                  }}
+                >
+                  <Save size={14} /> {isAr ? 'حفظ في قاعدة البيانات' : 'Save to DB'}
+                </Button>
+              )}
               <Button onClick={() => setIsModalOpen(false)}>{isAr ? 'إغلاق' : 'Close'}</Button>
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Categorize & Tag Document Modal (OCR Save to DB) */}
+      <Modal
+        open={ocrTagJobId !== null}
+        onClose={() => setOcrTagJobId(null)}
+        title={isAr ? 'تصنيف وإضافة وسوم للوثيقة' : 'Categorize & Tag Document'}
+        subtitle={ocrTagJobName}
+        maxW="max-w-md"
+      >
+        <div className="space-y-4 my-2">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">{isAr ? 'الفئة' : 'Category'}</label>
+            <select
+              value={ocrCat}
+              onChange={(e) => setOcrCat(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg p-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"
+              dir="auto"
+            >
+              <option value="Policies">{isAr ? 'السياسات والتعاميم' : 'Policies'}</option>
+              <option value="Regulations">{isAr ? 'اللوائح التنفيذية' : 'Regulations'}</option>
+              <option value="EIA">{isAr ? 'دراسات الأثر البيئي' : 'EIA Studies'}</option>
+              <option value="Technical">{isAr ? 'المعايير الفنية' : 'Technical'}</option>
+              <option value="Permits">{isAr ? 'التصاريح والتراخيص' : 'Permits'}</option>
+              <option value="OCR">{isAr ? 'مستندات OCR' : 'OCR Documents'}</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">{isAr ? 'الوسوم (مفصولة بفاصلة)' : 'Tags (comma separated)'}</label>
+            <input
+              type="text"
+              placeholder={isAr ? 'مثال: تقرير, 2026, عاجل' : 'e.g. report, 2026, urgent'}
+              value={ocrTagsInput}
+              onChange={(e) => setOcrTagsInput(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg p-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"
+              dir="auto"
+            />
+          </div>
+        </div>
+        <div className="mt-6 flex justify-end gap-2">
+          <Button variant="outline" onClick={() => setOcrTagJobId(null)}>{isAr ? 'إلغاء' : 'Cancel'}</Button>
+          <Button
+            disabled={ocrSaving}
+            onClick={async () => {
+              if (!ocrTagJobId) return
+              setOcrSaving(true)
+              try {
+                const pages = extractedTexts[ocrTagJobId] || []
+                const fullText = pages
+                  .map((t, i) => `[Page ${i + 1}]\n${t}`)
+                  .filter((t) => t.trim().length > 10)
+                  .join('\n\n')
+                const finalText = fullText || `[OCR Document: ${ocrTagJobName}]\nProcessed on ${new Date().toLocaleString()}`
+                const parsedTags = ocrTagsInput.split(',').map((t) => t.trim()).filter(Boolean)
+                const finalTags = parsedTags.length > 0 ? parsedTags : ['ocr', 'scanned']
+                await globalStore.addDocument({
+                  name: ocrTagJobName,
+                  content: finalText,
+                  category: ocrCat || 'OCR',
+                  tags: finalTags,
+                })
+                savedJobsRef.current.add(ocrTagJobId)
+                setOcrTagJobId(null)
+              } catch (err) {
+                console.error('Failed to save OCR document to DB:', err)
+              } finally {
+                setOcrSaving(false)
+              }
+            }}
+          >
+            {ocrSaving
+              ? (isAr ? 'جاري الحفظ...' : 'Saving...')
+              : (isAr ? 'حفظ الوثيقة' : 'Save Document')}
+          </Button>
+        </div>
       </Modal>
 
     </div>
