@@ -73,14 +73,20 @@ class Store {
 
       const chunks = chunkText(doc.content);
 
-      for (const chunk of chunks) {
-        const embedding = await generateEmbedding(chunk);
-        const { error: chunkError } = await supabase.from('document_chunks').insert([{
-          document_id: docData.id,
-          chunk_text: chunk,
-          embedding,
-        }]);
-        if (chunkError) console.error('Chunk insert error:', chunkError);
+      const chunkRows = await Promise.all(
+        chunks.map(async (chunk) => {
+          const embedding = await generateEmbedding(chunk);
+          return {
+            document_id: docData.id,
+            chunk_text: chunk,
+            embedding,
+          };
+        })
+      );
+
+      if (chunkRows.length > 0) {
+        const { error: chunkError } = await supabase.from('document_chunks').insert(chunkRows);
+        if (chunkError) console.error('Chunk bulk insert error:', chunkError);
       }
     } catch (err) {
       console.error('Failed to save document or embeddings to Supabase:', err);

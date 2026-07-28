@@ -8,7 +8,6 @@ import { PageHeader, Card, Badge, Button, KpiCard, ProgressBar, Modal } from '..
 import { useLang } from '../i18n'
 import { useRole } from '../roles'
 import { processAndIngestDocument } from '../utils/fileIngest'
-import { globalStore } from '../store'
 
 const weeks = ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7']
 
@@ -93,11 +92,28 @@ export default function DocReview() {
   const [reviewCat, setReviewCat] = useState('Policies')
   const [customTagsInput, setCustomTagsInput] = useState('')
 
-  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const [toastMsg, setToastMsg] = useState<string | null>(null)
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg)
+    setTimeout(() => setToastMsg(null), 3500)
+  }
+
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
     setDocName(file.name)
-    setTagModalFile(file)
+    setIsExtracting(true)
+    try {
+      const { text, docName: name } = await processAndIngestDocument(file, 'Document Review', ['doc-review'])
+      setExtractedData(text)
+      setDocName(name)
+    } catch (err) {
+      console.error(err)
+      setExtractedData('Error extracting text and generating vectors from review document.')
+    } finally {
+      setIsExtracting(false)
+    }
   }
 
   const handleSaveAndIngest = async () => {
@@ -107,17 +123,19 @@ export default function DocReview() {
     const finalTags = parsedTags.length > 0 ? parsedTags : ['doc-review', 'compliance']
 
     setIsExtracting(true)
-    setTagModalFile(null)
 
     try {
-      const { text, docName } = await processAndIngestDocument(file, reviewCat || 'Document Review', finalTags)
-      setExtractedData(text)
-      setDocName(docName)
+      const savePromise = processAndIngestDocument(file, reviewCat || 'Document Review', finalTags)
+      const timerPromise = new Promise((resolve) => setTimeout(resolve, 1000))
+      const [{ docName: name }] = await Promise.all([savePromise, timerPromise])
+      setDocName(name)
+      showToast(isAr ? 'تم حفظ الوثيقة وتوليد المتجهات بنجاح في قاعدة البيانات!' : 'Document & vector embeddings saved to database successfully!')
     } catch (err) {
       console.error(err)
-      setExtractedData('Error extracting text and generating vectors from review document.')
+      showToast(isAr ? 'فشل حفظ الوثيقة وتوليد المتجهات' : 'Error saving document and generating vectors.')
     } finally {
       setIsExtracting(false)
+      setTagModalFile(null)
       setCustomTagsInput('')
     }
   }
@@ -301,12 +319,13 @@ export default function DocReview() {
         <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 max-h-96 overflow-y-auto whitespace-pre-wrap text-xs text-slate-700 font-mono leading-relaxed">
           {extractedData}
         </div>
-        <div className="flex justify-end gap-2 mt-4">
+        <div className="mt-6 flex justify-end gap-2">
           <Button variant="outline" onClick={() => setExtractedData(null)}>{isAr ? 'إلغاء' : 'Cancel'}</Button>
           <Button onClick={() => {
-            if (!tagModalFile) {
-              setTagModalFile(new File([extractedData || ''], docName || 'Review_Document.pdf', { type: 'application/pdf' }))
-            }
+            const currentName = docName || tagModalFile?.name || 'Review_Document.pdf'
+            const docText = extractedData || ''
+            const fileObj = tagModalFile || new window.File([docText], currentName, { type: 'text/plain' })
+            setTagModalFile(fileObj)
             setExtractedData(null)
           }}>
             {isAr ? 'حفظ الوثيقة' : 'Save Document'}
@@ -322,6 +341,18 @@ export default function DocReview() {
         subtitle={tagModalFile?.name}
         maxW="max-w-md"
       >
+        {isExtracting && (
+          <div className="p-3 mb-3 border border-brand-300 bg-brand-50 rounded-xl space-y-2 animate-pulse">
+            <div className="flex items-center justify-between text-xs font-semibold text-brand-900">
+              <span className="flex items-center gap-2">
+                <Loader2 size={14} className="animate-spin text-brand-600" />
+                {isAr ? 'جاري الحفظ وتوليد المتجهات في قاعدة البيانات...' : 'Saving to DB & generating vectors in real-time...'}
+              </span>
+              <span>100%</span>
+            </div>
+            <ProgressBar value={100} tone="emerald" />
+          </div>
+        )}
         <div className="space-y-4 my-2">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">{isAr ? 'الفئة' : 'Category'}</label>
@@ -355,6 +386,14 @@ export default function DocReview() {
           <Button onClick={handleSaveAndIngest}>{isAr ? 'حفظ الوثيقة' : 'Save Document'}</Button>
         </div>
       </Modal>
+
+      {/* Success Notification Banner */}
+      {toastMsg && (
+        <div className="fixed bottom-5 right-5 z-[100000] bg-emerald-700 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-semibold animate-bounce">
+          <CheckCircle2 size={16} className="text-emerald-200" />
+          <span>{toastMsg}</span>
+        </div>
+      )}
     </div>
   )
 }

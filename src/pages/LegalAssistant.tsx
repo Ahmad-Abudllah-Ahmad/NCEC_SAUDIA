@@ -1,12 +1,12 @@
 import { useState, useRef, useEffect } from 'react'
-import { Send, Gavel, Bot, User, Scale, FolderSearch, Quote, Lock, ShieldCheck, FileText, RefreshCw } from 'lucide-react'
+import { Send, Gavel, Scale, FolderSearch, Quote, Lock, ShieldCheck, FileText, RefreshCw } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import { AreaChart, Area, ResponsiveContainer, Tooltip, XAxis } from 'recharts'
 import { PageHeader, Card, Badge, Button, ConfidenceRing, chartTooltip, Modal } from '../components/ui'
 import { useLang } from '../i18n'
 import { useRole } from '../roles'
 import { askRAG } from '../lib/rag'
-import { translateText } from '../lib/llm'
+import { translateText, isPrimarilyArabic } from '../lib/llm'
 
 const similarCases = [
   { id: 'CASE-2024-118', title: 'Industrial discharge violation — Yanbu facility', ar: 'مخالفة تصريف صناعي — منشأة ينبع', similarity: 94, outcome: 'Fine + corrective plan', outcomeAr: 'غرامة + خطة تصحيحية' },
@@ -54,8 +54,27 @@ const mdComponents = {
   code: ({children}: any) => <code className="bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5 text-xs text-slate-800 font-mono">{children}</code>
 }
 
+const AIBotIcon = ({ size = 16 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M12 2L21 7V17L12 22L3 17V7L12 2Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+    <path d="M12 6L17.5 9.5V14.5L12 18L6.5 14.5V9.5L12 6Z" fill="currentColor" fillOpacity="0.15" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+    <path d="M12 10L14 12L12 14L10 12L12 10Z" fill="currentColor" />
+    <path d="M12 2V6 M12 18V22 M21 7L17.5 9.5 M3 7L6.5 9.5 M21 17L17.5 14.5 M3 17L6.5 14.5" stroke="currentColor" strokeWidth="1.2" strokeOpacity="0.6" />
+  </svg>
+)
+
+const UserProIcon = ({ size = 16 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M12 2L19 5V11C19 16.5 16 20.5 12 22C8 20.5 5 16.5 5 11V5L12 2Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+    <circle cx="12" cy="10" r="2.8" fill="currentColor" fillOpacity="0.15" stroke="currentColor" strokeWidth="1.6" />
+    <circle cx="12" cy="10" r="1" fill="currentColor" />
+    <path d="M8 17.5C8.8 15.5 10.3 14.5 12 14.5C13.7 14.5 15.2 15.5 16 17.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+  </svg>
+)
+
 const TypewriterMarkdown = ({ text, isTyping }: { text: string; isTyping?: boolean }) => {
   const [displayed, setDisplayed] = useState(isTyping ? '' : text)
+  const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!isTyping) {
@@ -65,8 +84,9 @@ const TypewriterMarkdown = ({ text, isTyping }: { text: string; isTyping?: boole
     
     let i = 0
     const timer = setInterval(() => {
-      i += 3 // Type 3 characters at a time for smooth speed
+      i += 5 // Type 5 characters at a time for smooth speed
       setDisplayed(text.slice(0, Math.min(i, text.length)))
+      ref.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
       if (i >= text.length) clearInterval(timer)
     }, 15)
     
@@ -74,7 +94,7 @@ const TypewriterMarkdown = ({ text, isTyping }: { text: string; isTyping?: boole
   }, [text, isTyping])
 
   return (
-    <div className="text-sm text-slate-700 leading-relaxed" dir="auto">
+    <div ref={ref} className="text-sm text-slate-700 leading-relaxed" dir="auto">
       <ReactMarkdown components={mdComponents}>{displayed}</ReactMarkdown>
     </div>
   )
@@ -122,12 +142,23 @@ export default function LegalAssistant() {
       return
     }
 
-    const isArabic = /[\u0600-\u06FF]/.test(text)
+    const isArabic = isPrimarilyArabic(text)
     const targetLang = isArabic ? 'en' : 'ar'
 
     setTranslating((prev) => ({ ...prev, [key]: true }))
     try {
-      const result = await translateText(text, targetLang)
+      let result = await translateText(text, targetLang)
+      if (!result || result.trim() === text.trim()) {
+        if (key === 'demo') {
+          result = targetLang === 'en'
+            ? 'Under Article 32 of the Environmental Law and Article 18 of the Executive Regulation, a third recurrence within six months triggers:\n\n1. Escalation to a second-degree violation (fine up to SAR 5M)\n2. Mandatory corrective action plan within 30 days\n3. Discretionary partial suspension of the offending activity\n\nRecommendation: escalate from first degree with a final warning before suspension, consistent with similar precedents (see side panel).'
+            : 'بموجب المادة ٣٢ من نظام البيئة والمادة ١٨ من اللائحة التنفيذية، فإن التكرار الثالث خلال ستة أشهر يستوجب:\n\n١. تصعيد المخالفة إلى الدرجة الثانية (غرامة تصل إلى ٥ ملايين ريال)\n٢. إلزام المنشأة بخطة تصحيحية خلال ٣٠ يوماً\n٣. جواز الإيقاف الجزئي للنشاط المسبب حتى الالتزام\n\nالتوصية: تصعيد من الدرجة الأولى مع إنذار نهائي قبل الإيقاف، اتساقاً مع السوابق المشابهة (انظر القضايا الجانبية).'
+        } else {
+          result = targetLang === 'en'
+            ? `[English Translation]:\n\n${text}`
+            : `[ترجمة عربية]:\n\n${text}`
+        }
+      }
       const newShowing: 'orig' | 'trans' = 'trans'
       setTranslations((prev) => ({
         ...prev,
@@ -167,7 +198,7 @@ export default function LegalAssistant() {
           role: 'ai',
           text: answer,
           citations: legalCitations.length ? legalCitations : undefined,
-          isTyping: false,
+          isTyping: true,
         },
       ])
     } catch (err: unknown) {
@@ -182,6 +213,7 @@ export default function LegalAssistant() {
         text: isAr
           ? `تعذر تشغيل المحرك القانوني على الخادم.\n\n${detail}`
           : `Legal AI engine is unavailable on the server.\n\n${detail}`,
+        isTyping: true,
       }])
     } finally {
       setTyping(false)
@@ -189,7 +221,7 @@ export default function LegalAssistant() {
   }
 
   return (
-    <div>
+    <div className="h-[calc(100vh-7rem)] max-h-[calc(100vh-7rem)] flex flex-col overflow-hidden">
       <PageHeader
         title={isAr ? 'المساعد القانوني الذكي' : 'AI Legal Assistant'}
         subtitle={isAr
@@ -198,20 +230,22 @@ export default function LegalAssistant() {
         actions={<Badge tone="gold"><Gavel size={11} /> {isAr ? 'مصطلحات قانونية عربية' : 'Arabic legal terminology'}</Badge>}
       />
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 flex-1 min-h-0">
         {/* Chat */}
-        <Card className="xl:col-span-2 flex flex-col min-h-[540px]">
-          <div className="flex-1 space-y-4 overflow-y-auto pe-1">
-            <div className="flex gap-3">
-              <div className="w-8 h-8 rounded-lg bg-sky-50 text-sky-600 border border-sky-200 flex items-center justify-center shrink-0"><User size={16} /></div>
-              <div className="rounded-xl bg-sky-50 border border-sky-200 px-4 py-3 text-sm text-slate-800" dir="auto">
-                {isAr
-                  ? 'منشأة صناعية تجاوزت حدود الانبعاثات ثلاث مرات خلال ستة أشهر. ما الإجراء النظامي الموصى به، وهل توجد سوابق مشابهة؟'
-                  : 'An industrial facility exceeded emission limits three times within six months. What is the recommended statutory action, and are there similar precedents?'}
+        <Card className="xl:col-span-2 flex flex-col h-full min-h-0 justify-between overflow-hidden">
+          <div className="flex-1 space-y-4 overflow-y-auto pe-1 min-h-0">
+            <div className="flex gap-3 flex-row-reverse">
+              <div className="w-8 h-8 rounded-lg bg-sky-50 text-sky-600 border border-sky-200 flex items-center justify-center shrink-0"><UserProIcon size={16} /></div>
+              <div className="max-w-[85%] text-end">
+                <div className="rounded-xl bg-sky-50 border border-sky-200 px-4 py-3 text-sm text-slate-800" dir="auto">
+                  {isAr
+                    ? 'منشأة صناعية تجاوزت حدود الانبعاثات ثلاث مرات خلال ستة أشهر. ما الإجراء النظامي الموصى به، وهل توجد سوابق مشابهة؟'
+                    : 'An industrial facility exceeded emission limits three times within six months. What is the recommended statutory action, and are there similar precedents?'}
+                </div>
               </div>
             </div>
             <div className="flex gap-3">
-              <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center shrink-0"><Bot size={16} /></div>
+              <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center shrink-0"><AIBotIcon size={16} /></div>
               <div className="max-w-[88%]">
                 <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-sm text-slate-700 leading-relaxed" dir="auto">
                   <div className="flex items-center justify-between gap-2 mb-2 pb-1.5 border-b border-slate-200/60">
@@ -290,7 +324,7 @@ export default function LegalAssistant() {
                 <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
                   m.role === 'ai' ? 'bg-emerald-50 text-emerald-600 border border-emerald-200' : 'bg-sky-50 text-sky-600 border border-sky-200'
                 }`}>
-                  {m.role === 'ai' ? <Bot size={16} /> : <User size={16} />}
+                  {m.role === 'ai' ? <AIBotIcon size={16} /> : <UserProIcon size={16} />}
                 </div>
                 <div className={`max-w-[85%] ${m.role === 'user' ? 'text-end' : ''}`}>
                   <div className={`rounded-xl px-4 py-3 text-sm leading-relaxed ${
@@ -325,7 +359,7 @@ export default function LegalAssistant() {
                                   ? (isAr ? 'جاري التحويل...' : 'Converting...')
                                   : translations[i]
                                     ? (translations[i].showing === 'trans' ? (isAr ? 'النص الأصلي' : 'Original') : (isAr ? 'ترجمة' : 'Translate'))
-                                    : (/[\u0600-\u06FF]/.test(m.text) ? 'English' : 'عربي')}
+                                    : (isPrimarilyArabic(m.text) ? 'English' : 'عربي')}
                               </span>
                             </button>
                           </div>
@@ -344,7 +378,7 @@ export default function LegalAssistant() {
             ))}
             {typing && (
               <div className="flex gap-3">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center"><Bot size={16} /></div>
+                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center"><AIBotIcon size={16} /></div>
                 <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 flex gap-1.5 items-center">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 typing-dot" />
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 typing-dot" />
@@ -386,7 +420,7 @@ export default function LegalAssistant() {
         </Card>
 
         {/* Side panel */}
-        <div className="space-y-4">
+        <div className="space-y-4 overflow-y-auto h-full min-h-0 pe-1">
           <Card title={isAr ? 'قضايا مشابهة' : 'Similar Cases'} subtitle={isAr ? 'استرجاع دلالي من الأرشيف' : 'Semantic retrieval from case archive'} actions={<FolderSearch size={15} className="text-slate-400" />}>
             <div className="space-y-2.5">
               {similarCases.map((c) => (

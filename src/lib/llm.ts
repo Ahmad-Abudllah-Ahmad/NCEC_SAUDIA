@@ -185,3 +185,10 @@ export async function translateText(text: string, targetLang: 'ar' | 'en', model
     return text
   }
 }
+
+export function isPrimarilyArabic(text: string): boolean {
+  const arabicChars = (text.match(/[\u0600-\u06FF]/g) || []).length
+  const latinChars = (text.match(/[a-zA-Z]/g) || []).length
+  return arabicChars > latinChars
+}
+

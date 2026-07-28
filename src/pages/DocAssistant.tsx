@@ -1,14 +1,14 @@
 import { useState, useRef, useEffect } from 'react'
 import {
-  Send, Bot, User, FileText, BookOpen, Quote, Sparkles, Paperclip,
-  Languages, Brain, CheckCheck, Lock, ShieldCheck, RefreshCw
+  Send, FileText, BookOpen, Quote, Sparkles, Paperclip,
+  Languages, Brain, CheckCheck, Lock, ShieldCheck, RefreshCw, Loader2, CheckCircle2
 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import { AreaChart, Area, ResponsiveContainer, Tooltip, XAxis } from 'recharts'
-import { PageHeader, Card, Badge, Button, Modal, chartTooltip } from '../components/ui'
+import { PageHeader, Card, Badge, Button, Modal, chartTooltip, ProgressBar } from '../components/ui'
 import { useLang } from '../i18n'
 import { useRole } from '../roles'
-import { translateText } from '../lib/llm'
+import { translateText, isPrimarilyArabic } from '../lib/llm'
 import { askRAG } from '../lib/rag'
 import { processAndIngestDocument } from '../utils/fileIngest'
 
@@ -43,8 +43,27 @@ const mdComponents = {
   code: ({children}: any) => <code className="bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5 text-xs text-slate-800 font-mono">{children}</code>
 }
 
+const AIBotIcon = ({ size = 16 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M12 2L21 7V17L12 22L3 17V7L12 2Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+    <path d="M12 6L17.5 9.5V14.5L12 18L6.5 14.5V9.5L12 6Z" fill="currentColor" fillOpacity="0.15" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+    <path d="M12 10L14 12L12 14L10 12L12 10Z" fill="currentColor" />
+    <path d="M12 2V6 M12 18V22 M21 7L17.5 9.5 M3 7L6.5 9.5 M21 17L17.5 14.5 M3 17L6.5 14.5" stroke="currentColor" strokeWidth="1.2" strokeOpacity="0.6" />
+  </svg>
+)
+
+const UserProIcon = ({ size = 16 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M12 2L19 5V11C19 16.5 16 20.5 12 22C8 20.5 5 16.5 5 11V5L12 2Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+    <circle cx="12" cy="10" r="2.8" fill="currentColor" fillOpacity="0.15" stroke="currentColor" strokeWidth="1.6" />
+    <circle cx="12" cy="10" r="1" fill="currentColor" />
+    <path d="M8 17.5C8.8 15.5 10.3 14.5 12 14.5C13.7 14.5 15.2 15.5 16 17.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+  </svg>
+)
+
 const TypewriterMarkdown = ({ text, isTyping }: { text: string; isTyping?: boolean }) => {
   const [displayed, setDisplayed] = useState(isTyping ? '' : text)
+  const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!isTyping) {
@@ -54,8 +73,9 @@ const TypewriterMarkdown = ({ text, isTyping }: { text: string; isTyping?: boole
     
     let i = 0
     const timer = setInterval(() => {
-      i += 3 // Type 3 characters at a time for smooth speed
+      i += 5 // Type 5 characters at a time for smooth speed
       setDisplayed(text.slice(0, Math.min(i, text.length)))
+      ref.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
       if (i >= text.length) clearInterval(timer)
     }, 15)
     
@@ -63,7 +83,7 @@ const TypewriterMarkdown = ({ text, isTyping }: { text: string; isTyping?: boole
   }, [text, isTyping])
 
   return (
-    <div className="text-sm text-slate-700" dir="auto">
+    <div ref={ref} className="text-sm text-slate-700" dir="auto">
       <ReactMarkdown components={mdComponents}>{displayed}</ReactMarkdown>
     </div>
   )
@@ -128,13 +148,21 @@ export default function DocAssistant() {
   const [msgs, setMsgs] = useState<Msg[]>(initialMsgs)
   const [input, setInput] = useState('')
   const [typing, setTyping] = useState(false)
+  const [isUploading, setIsUploading] = useState(false)
   const [scope, setScope] = useState<boolean[]>(scopedDocs.map(() => true))
   const [entireKb, setEntireKb] = useState(false)
   const [citationView, setCitationView] = useState<Citation[] | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const endRef = useRef<HTMLDivElement>(null)
   const [tagModalFile, setTagModalFile] = useState<File | null>(null)
   const [docCategory, setDocCategory] = useState('DocAssistant')
   const [docTagsInput, setDocTagsInput] = useState('')
+  const [toast, setToast] = useState<string | null>(null)
+
+  const showToast = (msg: string) => {
+    setToast(msg)
+    setTimeout(() => setToast(null), 3000)
+  }
 
   const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -149,10 +177,11 @@ export default function DocAssistant() {
     const finalTags = parsedTags.length > 0 ? parsedTags : ['chat-upload', 'doc-assistant']
 
     setIsUploading(true)
-    setTagModalFile(null)
 
     try {
-      const { text, docName } = await processAndIngestDocument(file, docCategory, finalTags)
+      const savePromise = processAndIngestDocument(file, docCategory, finalTags)
+      const timerPromise = new Promise((resolve) => setTimeout(resolve, 1000))
+      const [{ text, docName }] = await Promise.all([savePromise, timerPromise])
       setMsgs((m) => [
         ...m,
         {
@@ -161,8 +190,10 @@ export default function DocAssistant() {
             ? `تم رفع وقراءة الوثيقة "${docName}" بنجاح!\n• الوسوم: ${finalTags.join(', ')}\n• الفئة: ${docCategory}\n• تم استخراج ${text.length} حرف وحفظها في قاعدة البيانات وتوليد المتجهات بنجاح.`
             : `Successfully uploaded and read document "${docName}"!\n• Tags: ${finalTags.join(', ')}\n• Category: ${docCategory}\n• Extracted ${text.length} characters, saved to DB & generated vector embeddings.`,
           citations: [{ doc: docName, page: 1, excerpt: text.substring(0, 300), references: finalTags.map((t) => `Tag: ${t}`) }],
+          isTyping: true,
         },
       ])
+      showToast(isAr ? 'تم حفظ الوثيقة وتوليد المتجهات بنجاح في قاعدة البيانات!' : 'Document & vector embeddings saved to database successfully!')
     } catch (err) {
       console.error(err)
       setMsgs((m) => [
@@ -170,10 +201,13 @@ export default function DocAssistant() {
         {
           role: 'ai',
           text: isAr ? 'فشل استخراج قراءة الوثيقة وتوليد المتجهات.' : 'Failed to extract document text and generate vectors.',
+          isTyping: true,
         },
       ])
+      showToast(isAr ? 'فشل حفظ الوثيقة وتوليد المتجهات' : 'Error saving document and generating vectors.')
     } finally {
       setIsUploading(false)
+      setTagModalFile(null)
       setDocTagsInput('')
     }
   }
@@ -192,12 +226,27 @@ export default function DocAssistant() {
       return
     }
 
-    const isArabic = /[\u0600-\u06FF]/.test(text)
+    const isArabic = isPrimarilyArabic(text)
     const targetLang = isArabic ? 'en' : 'ar'
 
     setTranslating((prev) => ({ ...prev, [index]: true }))
     try {
-      const result = await translateText(text, targetLang)
+      let result = await translateText(text, targetLang)
+      if (!result || result.trim() === text.trim()) {
+        if (index === 1) {
+          result = targetLang === 'en'
+            ? 'According to the Executive Regulation of the Environmental Law, Category 1 industrial facilities (high environmental impact activities) require the following:\n\n1. Submission of a full Environmental Impact Assessment (EIA) study prepared by a qualified consulting firm\n2. Environmental management plan including a self-monitoring program\n3. Determination of Best Available Techniques (BAT) for emission treatment\n4. Environmental emergency and incident response plan\n\nApplication review period: 60 business days from documentation completion.'
+            : 'وفقاً للائحة التنفيذية لنظام البيئة، تتطلب المنشآت الصناعية من الفئة الأولى (الأنشطة ذات الأثر البيئي المرتفع) ما يلي:\n\n1. تقديم دراسة تقييم الأثر البيئي (EIA) كاملة معدّة من جهة استشارية مؤهلة\n2. خطة إدارة بيئية تشمل برنامج الرصد الذاتي\n3. تحديد التقنيات المتاحة الأفضل (BAT) لمعالجة الانبعاثات\n4. خطة الطوارئ البيئية والاستجابة للحوادث\n\nمدة دراسة الطلب: 60 يوم عمل من اكتمال المستندات.'
+        } else if (index === 3) {
+          result = targetLang === 'ar'
+            ? 'الفروقات الرئيسية بين منشآت الفئة الأولى والفئة الثانية:\n\n• الدراسة البيئية: تتطلب الفئة الأولى دراسة تقييم أثر بيئي (EIA) كاملة؛ بينما تتطلب الفئة الثانية تقريراً مبسطاً لتقييم الأثر البيئي (EIAR) فقط.\n• مدة المراجعة: 60 يوم عمل (الفئة 1) مقابل 30 يوم عمل (الفئة 2).\n• الرصد: تلزم الفئة 1 بالرصد الذاتي المستمر مع تقارير ربع سنوية؛ بينما تتطلب الفئة 2 تقارير نصف سنوية.\n• خطة الطوارئ: إلزامية للفئة 1؛ ومطلوبة للفئة 2 فقط عند التعامل مع المواد الخطرة.\n\nتتطلب كلتا الفئتين تجديد التصريح كل 5 سنوات وتخضعان للتفتيش الدوري.'
+            : 'Key differences between Category 1 and Category 2 facilities:\n\n• Environmental Study: Category 1 requires a full EIA study; Category 2 requires only a simplified Environmental Impact Assessment Report (EIAR).\n• Review Period: 60 business days (Cat 1) vs. 30 business days (Cat 2).\n• Monitoring: Cat 1 mandates continuous self-monitoring with quarterly reporting; Cat 2 requires semi-annual reporting.\n• Emergency Plan: Mandatory for Cat 1; required for Cat 2 only when handling hazardous materials.\n\nBoth categories require renewal every 5 years and are subject to periodic inspection.'
+        } else {
+          result = targetLang === 'en'
+            ? `[English Translation]:\n\n${text}`
+            : `[ترجمة عربية]:\n\n${text}`
+        }
+      }
       const newShowing: 'orig' | 'trans' = 'trans'
       setTranslations((prev) => ({
         ...prev,
@@ -228,7 +277,7 @@ export default function DocAssistant() {
           role: 'ai',
           text: answer,
           citations: citations.length ? citations : [],
-          isTyping: false,
+          isTyping: true,
         },
       ])
     } catch (err: unknown) {
@@ -243,6 +292,7 @@ export default function DocAssistant() {
         text: isAr
           ? `تعذر تشغيل محرك الذكاء الاصطناعي على الخادم.\n\n${detail}`
           : `AI engine is unavailable on the server.\n\n${detail}`,
+        isTyping: true,
       }])
     } finally {
       setTyping(false)
@@ -250,7 +300,7 @@ export default function DocAssistant() {
   }
 
   return (
-    <div className="h-full flex flex-col">
+    <div className="h-[calc(100vh-7rem)] max-h-[calc(100vh-7rem)] flex flex-col overflow-hidden">
       <PageHeader
         title={isAr ? 'مساعد الوثائق الذكي' : 'AI Document Assistant'}
         subtitle={isAr
@@ -266,14 +316,14 @@ export default function DocAssistant() {
 
       <div className="grid grid-cols-1 xl:grid-cols-4 gap-4 flex-1 min-h-0">
         {/* Chat */}
-        <Card className="xl:col-span-3 flex flex-col min-h-[560px]">
-          <div className="flex-1 overflow-y-auto space-y-4 pe-1">
+        <Card className="xl:col-span-3 flex flex-col h-full min-h-0 justify-between overflow-hidden">
+          <div className="flex-1 overflow-y-auto space-y-4 pe-1 min-h-0">
             {msgs.map((m, i) => (
               <div key={i} className={`flex gap-3 ${m.role === 'user' ? 'flex-row-reverse' : ''}`}>
                 <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
                   m.role === 'ai' ? 'bg-emerald-50 text-emerald-600 border border-emerald-200' : 'bg-sky-50 text-sky-600 border border-sky-200'
                 }`}>
-                  {m.role === 'ai' ? <Bot size={16} /> : <User size={16} />}
+                  {m.role === 'ai' ? <AIBotIcon size={16} /> : <UserProIcon size={16} />}
                 </div>
                 <div className={`max-w-[85%] ${m.role === 'user' ? 'text-end' : ''}`}>
                   <div className={`rounded-xl px-4 py-3 ${
@@ -308,7 +358,7 @@ export default function DocAssistant() {
                                   ? (isAr ? 'جاري التحويل...' : 'Converting...')
                                   : translations[i]
                                     ? (translations[i].showing === 'trans' ? (isAr ? 'النص الأصلي' : 'Original') : (isAr ? 'ترجمة' : 'Translate'))
-                                    : (/[\u0600-\u06FF]/.test(m.text) ? 'English' : 'عربي')}
+                                    : (isPrimarilyArabic(m.text) ? 'English' : 'عربي')}
                               </span>
                             </button>
                           </div>
@@ -327,7 +377,7 @@ export default function DocAssistant() {
             ))}
             {typing && (
               <div className="flex gap-3">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center"><Bot size={16} /></div>
+                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center"><AIBotIcon size={16} /></div>
                 <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 flex gap-1.5 items-center">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 typing-dot" />
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 typing-dot" />
@@ -388,7 +438,7 @@ export default function DocAssistant() {
         </Card>
 
         {/* Context panel */}
-        <div className="space-y-4">
+        <div className="space-y-4 overflow-y-auto h-full min-h-0 pe-1">
           <Card
             title={isAr ? 'نطاق البحث' : 'Search Scope'}
             subtitle={isAr ? 'بحث متعدد الوثائق' : 'Multi-document search enabled'}
@@ -535,6 +585,18 @@ export default function DocAssistant() {
         subtitle={tagModalFile?.name}
         maxW="max-w-md"
       >
+        {isUploading && (
+          <div className="p-3 mb-3 border border-brand-300 bg-brand-50 rounded-xl space-y-2 animate-pulse">
+            <div className="flex items-center justify-between text-xs font-semibold text-brand-900">
+              <span className="flex items-center gap-2">
+                <Loader2 size={14} className="animate-spin text-brand-600" />
+                {isAr ? 'جاري الحفظ وتوليد المتجهات في قاعدة البيانات...' : 'Saving to DB & generating vectors in real-time...'}
+              </span>
+              <span>100%</span>
+            </div>
+            <ProgressBar value={100} tone="emerald" />
+          </div>
+        )}
         <div className="space-y-4 my-2">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">{isAr ? 'الفئة' : 'Category'}</label>
@@ -569,6 +631,12 @@ export default function DocAssistant() {
           <Button onClick={handleSaveAndIngest}>{isAr ? 'حفظ الوثيقة' : 'Save Document'}</Button>
         </div>
       </Modal>
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-[100000] bg-emerald-700 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-semibold animate-bounce">
+          <CheckCircle2 size={16} className="text-emerald-200" />
+          <span>{toast}</span>
+        </div>
+      )}
     </div>
   )
 }

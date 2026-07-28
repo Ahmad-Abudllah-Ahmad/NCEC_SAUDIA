@@ -1,7 +1,7 @@
 import { useState, useRef, useMemo } from 'react'
 import {
   UploadCloud, FileText, FileSpreadsheet, File, Filter, Tags,
-  Network, CheckCircle2, Loader2, FolderTree,
+  Network, CheckCircle2, Loader2,
 } from 'lucide-react'
 import { PageHeader, Card, Badge, Button, ProgressBar, KpiCard, Modal } from '../components/ui'
 import { useLang } from '../i18n'
@@ -85,17 +85,33 @@ export default function KnowledgeBase() {
   const filtered = cat === 'All' ? combinedDocs : combinedDocs.filter((d) => d.cat === cat)
   const canUpload = role.perms.upload
 
+  // Pagination for Knowledge Base document list
+  const [kbPage, setKbPage] = useState(1)
+  const kbItemsPerPage = 6
+  const totalKbPages = Math.max(1, Math.ceil(filtered.length / kbItemsPerPage))
+  const paginatedDocs = useMemo(() => {
+    const validPage = Math.min(kbPage, totalKbPages)
+    const start = (validPage - 1) * kbItemsPerPage
+    return filtered.slice(start, start + kbItemsPerPage)
+  }, [filtered, kbPage, totalKbPages])
+
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [extractedData, setExtractedData] = useState<string | null>(null)
   const [isExtracting, setIsExtracting] = useState(false)
   const [extractProgress, setExtractProgress] = useState(0)
   const [isDragging, setIsDragging] = useState(false)
   
-  // Viewing & Tagging State
+  // Viewing, Tagging & Toast State
+  const [toastMsg, setToastMsg] = useState<string | null>(null)
   const [viewingDoc, setViewingDoc] = useState<{ file?: File; name: string; text: string; cat: string; tags: string[] } | null>(null)
   const [taggingFile, setTaggingFile] = useState<{ file?: File; name: string; text: string } | null>(null)
   const [draftCat, setDraftCat] = useState('Policies')
   const [draftTags, setDraftTags] = useState('')
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg)
+    setTimeout(() => setToastMsg(null), 3500)
+  }
 
   const handleProcessFile = async (file: File) => {
     setIsExtracting(true)
@@ -160,17 +176,22 @@ export default function KnowledgeBase() {
     const finalTags = tagsArray.length > 0 ? tagsArray : ['knowledge-base']
     setIsExtracting(true)
     try {
-      if (taggingFile.file) {
-        await processAndIngestDocument(taggingFile.file, draftCat || 'Policies', finalTags)
-      } else {
-        await globalStore.addDocument({
-          name: taggingFile.name,
-          content: taggingFile.text,
-          category: draftCat || 'Policies',
-          tags: finalTags
-        })
-      }
+      const savePromise = (async () => {
+        if (taggingFile.file) {
+          await processAndIngestDocument(taggingFile.file, draftCat || 'Policies', finalTags)
+        } else {
+          await globalStore.addDocument({
+            name: taggingFile.name,
+            content: taggingFile.text,
+            category: draftCat || 'Policies',
+            tags: finalTags
+          })
+        }
+      })()
+      const timerPromise = new Promise((resolve) => setTimeout(resolve, 1000))
+      await Promise.all([savePromise, timerPromise])
       uploadMock(taggingFile.name, draftCat, finalTags)
+      showToast(isAr ? 'تم حفظ الوثيقة وتوليد المتجهات بنجاح في قاعدة البيانات!' : 'Document & vector embeddings saved to database successfully!')
     } catch (err) {
       console.error('Failed to ingest document:', err)
     } finally {
@@ -224,35 +245,8 @@ export default function KnowledgeBase() {
           trend={[21.4, 22.2, 23.0, 23.9, 24.7, 25.4, 26.1]} trendLabels={weeks} unit="K" />
       </div>
 
-      {/* Upload zone */}
-      <button
-        onClick={() => fileInputRef.current?.click()}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-        disabled={!canUpload || isExtracting}
-        title={canUpload ? undefined : t('requiresPermission')}
-        className={`card w-full border-dashed border-2 transition-all p-6 mb-4 text-center group ${
-          isDragging
-            ? 'border-brand-500 bg-brand-50/50 scale-[0.99]'
-            : canUpload && !isExtracting
-            ? 'border-slate-300 hover:border-brand-600/60 cursor-pointer'
-            : 'opacity-50 cursor-not-allowed border-slate-300'
-        }`}
-      >
-        <UploadCloud size={28} className={`mx-auto text-slate-400 group-hover:text-brand-600 transition-transform ${isDragging ? 'scale-110 text-brand-600' : ''}`} />
-        <p className="text-sm text-slate-600 mt-2 font-medium">
-          {isAr ? 'اسحب وأفلت الملفات هنا — PDF, Word, Excel, صور ممسوحة ضوئياً' : 'Drag & drop files — PDF, Word, Excel, scanned images'}
-        </p>
-        <p className="text-xs text-slate-400 mt-1">
-          {canUpload
-            ? (isAr ? 'فهرسة تلقائية + استخراج بيانات وصفية + تعرف ضوئي عربي' : 'Auto-indexing + metadata extraction + Arabic OCR applied on ingest')
-            : `${role.id} — ${t('requiresPermission')}`}
-        </p>
-      </button>
-
       {/* Progress Bar Banner when uploading/extracting */}
-      {isExtracting && (
+      {isExtracting && !taggingFile && (
         <div className="card p-4 mb-5 border-amber-300 bg-amber-50/60 space-y-2">
           <div className="flex items-center justify-between text-xs font-semibold text-amber-900">
             <span className="flex items-center gap-2">
@@ -266,31 +260,51 @@ export default function KnowledgeBase() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
-        {/* Categories */}
-        <Card title={isAr ? 'التصنيفات' : 'Categories'} className="h-fit">
-          <div className="space-y-1">
-            {categories.map((c) => (
-              <button
-                key={c.key}
-                onClick={() => setCat(c.key)}
-                className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
-                  cat === c.key ? 'bg-brand-600/10 text-brand-700 border border-brand-600/30' : 'text-slate-500 hover:bg-slate-100 border border-transparent'
-                }`}
-              >
-                <span className="flex items-center gap-2"><FolderTree size={13} /> {isAr ? c.ar : c.key}</span>
-                <span className="text-slate-400">{c.count.toLocaleString()}</span>
-              </button>
-            ))}
-          </div>
-        </Card>
+        {/* Sidebar Controls */}
+        <div className="space-y-4">
+          <Card title={isAr ? 'رفع وثيقة جديدة' : 'Upload Document'}>
+            <div
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              className={`border-2 border-dashed rounded-xl p-4 text-center cursor-pointer transition-all ${
+                isDragging ? 'border-brand-500 bg-brand-50/50' : 'border-slate-300 hover:border-brand-500/50 hover:bg-slate-50'
+              }`}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <UploadCloud size={24} className={`mx-auto mb-2 ${isDragging ? 'text-brand-600' : 'text-slate-400'}`} />
+              <p className="text-xs font-medium text-slate-700 mb-1">{isAr ? 'اسحب ملف أو انقر للرفع' : 'Drag & drop or click to upload'}</p>
+              <p className="text-[10px] text-slate-400">{isAr ? 'PDF, DOCX, XLSX حتى 50MB' : 'PDF, DOCX, XLSX up to 50MB'}</p>
+            </div>
+          </Card>
+
+          <Card title={isAr ? 'تصفية الفئات' : 'Category Filter'}>
+            <div className="space-y-1">
+              {categories.map((c) => (
+                <button
+                  key={c.key}
+                  onClick={() => { setCat(c.key); setKbPage(1); }}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                    cat === c.key ? 'bg-brand-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>{isAr ? c.ar : c.key}</span>
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${cat === c.key ? 'bg-brand-500 text-white' : 'bg-slate-200 text-slate-600'}`}>
+                    {c.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </Card>
+        </div>
 
         {/* Document list */}
         <div className="lg:col-span-3 space-y-3">
-          {filtered.map((d) => {
+          {paginatedDocs.map((d, i) => {
             const Icon = typeIcon(d.type)
             return (
               <div 
-                key={d.name} 
+                key={`${d.name}-${i}`} 
                 className="card card-hover p-4 flex flex-wrap items-center gap-4 cursor-pointer border border-slate-200/80 shadow-xs hover:border-brand-500/40 transition-all"
                 onClick={() => {
                   setViewingDoc({
@@ -330,10 +344,32 @@ export default function KnowledgeBase() {
               </div>
             )
           })}
+
+          {filtered.length > kbItemsPerPage && (
+            <div className="flex items-center justify-between pt-4 mt-2 border-t border-slate-200 text-xs text-slate-500 bg-white p-3 rounded-xl border shadow-xs">
+              <span>{isAr ? `صفحة ${kbPage} من ${totalKbPages}` : `Page ${kbPage} of ${totalKbPages}`}</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => setKbPage((p) => Math.max(1, p - 1))}
+                  disabled={kbPage === 1}
+                  className="px-3 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-slate-700 font-medium cursor-pointer"
+                >
+                  {isAr ? 'السابق' : 'Prev'}
+                </button>
+                <button
+                  onClick={() => setKbPage((p) => Math.min(totalKbPages, p + 1))}
+                  disabled={kbPage === totalKbPages}
+                  className="px-3 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-slate-700 font-medium cursor-pointer"
+                >
+                  {isAr ? 'التالي' : 'Next'}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Extracted Data View Modal with Save & Cancel buttons */}
+      {/* Extracted Data View Modal */}
       <Modal
         open={!!extractedData}
         onClose={() => setExtractedData(null)}
@@ -346,11 +382,10 @@ export default function KnowledgeBase() {
         <div className="mt-6 flex justify-end gap-2">
           <Button variant="outline" onClick={() => setExtractedData(null)}>{isAr ? 'إلغاء' : 'Cancel'}</Button>
           <Button onClick={() => {
-            const currentName = viewingDoc?.name || 'Document.pdf'
-            const currentText = extractedData || ''
-            setDraftCat(viewingDoc?.cat || 'Policies')
-            setDraftTags((viewingDoc?.tags || ['uploaded']).join(', '))
-            setTaggingFile({ file: viewingDoc?.file, name: currentName, text: currentText })
+            const docName = viewingDoc?.name || 'Document.pdf'
+            const docText = extractedData || ''
+            const fileObj = viewingDoc?.file || new window.File([docText], docName, { type: 'text/plain' })
+            setTaggingFile({ file: fileObj, name: docName, text: docText })
             setExtractedData(null)
           }}>
             {isAr ? 'حفظ الوثيقة' : 'Save Document'}
@@ -366,6 +401,18 @@ export default function KnowledgeBase() {
         subtitle={taggingFile?.name}
         maxW="max-w-md"
       >
+        {isExtracting && (
+          <div className="p-3 mb-3 border border-brand-300 bg-brand-50 rounded-xl space-y-2 animate-pulse">
+            <div className="flex items-center justify-between text-xs font-semibold text-brand-900">
+              <span className="flex items-center gap-2">
+                <Loader2 size={14} className="animate-spin text-brand-600" />
+                {isAr ? 'جاري الحفظ وتوليد المتجهات في قاعدة البيانات...' : 'Saving to DB & generating vectors in real-time...'}
+              </span>
+              <span>100%</span>
+            </div>
+            <ProgressBar value={100} tone="emerald" />
+          </div>
+        )}
         <div className="space-y-4 my-2">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">{isAr ? 'الفئة' : 'Category'}</label>
@@ -397,6 +444,14 @@ export default function KnowledgeBase() {
           <Button onClick={handleSaveDocument}>{isAr ? 'حفظ الوثيقة' : 'Save Document'}</Button>
         </div>
       </Modal>
+
+      {/* Success Notification Banner */}
+      {toastMsg && (
+        <div className="fixed bottom-5 right-5 z-[100000] bg-emerald-700 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-semibold animate-bounce">
+          <CheckCircle2 size={16} className="text-emerald-200" />
+          <span>{toastMsg}</span>
+        </div>
+      )}
     </div>
   )
 }

@@ -1,12 +1,12 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import {
   ScanText, UploadCloud, FileImage, Table2, Languages,
-  Clock, Cpu, FileText, CheckCircle2, Play, Trash2, Copy, Check, Save
+  Clock, Cpu, FileText, CheckCircle2, Play, Trash2, Copy, Check, Save, Loader2
 } from 'lucide-react'
 import { PageHeader, Card, KpiCard, ProgressBar, Button, Modal } from '../components/ui'
 import { useLang } from '../i18n'
 import { useRole } from '../roles'
-import { globalStore } from '../store'
+import { globalStore, useGlobalDocuments } from '../store'
 
 type Job = {
   id: string
@@ -22,13 +22,8 @@ type Job = {
   fileUrl?: string // local blob url of uploaded file
 }
 
-// Pre-populated jobs matching the initial database, now unified under NCEC OCR Arabic engine
-const initialJobs: Job[] = [
-  { id: 'job-1', name: 'أرشيف التعاميم 2015-2018 (ممسوح ضوئياً)', pages: 1240, lang: 'AR', pct: 100, type: 'Scanned PDF', model: 'ncec_ocr', elapsed: 23.8, status: 'completed', speed: 52 },
-  { id: 'job-2', name: 'Inspection Field Forms — Batch 112', pages: 340, lang: 'AR/EN', pct: 100, type: 'Forms', model: 'ncec_ocr', elapsed: 10.6, status: 'completed', speed: 32 },
-  { id: 'job-3', name: 'قرارات مجلس الإدارة — صور فوتوغرافية', pages: 86, lang: 'AR', pct: 100, type: 'Images', model: 'ncec_ocr', elapsed: 2.7, status: 'completed', speed: 32 },
-  { id: 'job-4', name: 'Legacy Lab Result Tables 2019', pages: 412, lang: 'EN', pct: 100, type: 'Tables', model: 'ncec_ocr', elapsed: 12.8, status: 'completed', speed: 32 },
-]
+// Only show files actually uploaded by the user from here in the OCR processing queue
+const initialJobs: Job[] = []
 
 // Unused extraction variable removed to clean up code and prevent compiler errors
 
@@ -62,7 +57,7 @@ export default function OCRPage() {
   const [isDragging, setIsDragging] = useState(false)
   const [selectedFile, setSelectedFile] = useState<{ name: string; size: string; type: string; fileUrl?: string } | null>(null)
   const [simulatedPages, setSimulatedPages] = useState<number>(850)
-  const [selectedJobId, setSelectedJobId] = useState<string | null>('job-1')
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const [activePage, setActivePage] = useState(1)
@@ -73,7 +68,49 @@ export default function OCRPage() {
   const [ocrCat, setOcrCat] = useState('Policies')
   const [ocrTagsInput, setOcrTagsInput] = useState('')
   const [ocrSaving, setOcrSaving] = useState(false)
+  const [toast, setToast] = useState<string | null>(null)
+
+  const showToast = (msg: string) => {
+    setToast(msg)
+    setTimeout(() => setToast(null), 3000)
+  }
+
   const savedJobsRef = useRef<Set<string>>(new Set())
+  const dbDocs = useGlobalDocuments()
+
+  // Real-time combination of active local processing jobs and recently processed/saved documents in DB
+  const allDisplayJobs: Job[] = useMemo(() => {
+    const combined = [...jobs]
+    const existingNames = new Set(jobs.map((j) => j.name))
+
+    dbDocs.forEach((doc, idx) => {
+      if (!existingNames.has(doc.name)) {
+        combined.push({
+          id: `db-doc-${idx}-${doc.name}`,
+          name: doc.name,
+          pages: Math.max(1, Math.ceil((doc.content?.length || 500) / 1200)),
+          lang: isAr ? 'عربي/إنجليزي' : 'AR/EN',
+          pct: 100,
+          type: doc.category || (isAr ? 'مستند محفوظ في قاعدة البيانات' : 'Saved DB Document'),
+          model: 'ncec_ocr',
+          elapsed: 0.8,
+          status: 'completed',
+          speed: 48,
+        })
+      }
+    })
+    return combined
+  }, [jobs, dbDocs, isAr])
+
+  // Pagination for Processing Jobs Queue
+  const [queuePage, setQueuePage] = useState(1)
+  const queueItemsPerPage = 5
+  const totalQueuePages = Math.max(1, Math.ceil(allDisplayJobs.length / queueItemsPerPage))
+  const paginatedJobs = useMemo(() => {
+    const start = (queuePage - 1) * queueItemsPerPage
+    return allDisplayJobs.slice(start, start + queueItemsPerPage)
+  }, [allDisplayJobs, queuePage])
+
   const [ocrLoadingPage, setOcrLoadingPage] = useState<string | null>(null)
   const [extractedTexts, setExtractedTexts] = useState<Record<string, string[]>>({})
   const [ocrPageProgress, setOcrPageProgress] = useState<Record<string, number>>({})
@@ -411,10 +448,10 @@ export default function OCRPage() {
   // On-demand OCR for the page the user is viewing
   useEffect(() => {
     if (!selectedJobId) return
-    const job = jobs.find((j) => j.id === selectedJobId)
+    const job = allDisplayJobs.find((j) => j.id === selectedJobId)
     if (!job?.fileUrl || !jobFilesRef.current[selectedJobId]) return
     enqueuePageOcr(selectedJobId, activePage, true)
-  }, [selectedJobId, activePage, jobs])
+  }, [selectedJobId, activePage, allDisplayJobs])
 
   const isPageExtracting = (jobId: string, page: number) => {
     void ocrQueueVersion
@@ -728,7 +765,7 @@ export default function OCRPage() {
   }
 
   // Find currently active preview job
-  const previewJob = jobs.find((j) => j.id === selectedJobId) || null
+  const previewJob = allDisplayJobs.find((j) => j.id === selectedJobId) || null
   const totalPages = previewJob ? previewJob.pages : simulatedPages
 
   // Generate dynamic scan markup
@@ -892,6 +929,18 @@ ${'─'.repeat(40)}
 ${isAr
   ? 'هذه الصفحة فارغة أو تحتوي على عناصر رسومية فقط بدون نص قابل للقراءة.'
   : 'This page appears blank or contains only graphical elements with no readable text.'}`
+    }
+
+    // ── Check if this is a real-time recently processed/saved document in DB ──
+    if (jobId?.startsWith('db-doc-')) {
+      const dbDoc = dbDocs.find((d) => d.name === name || jobId.includes(d.name))
+      if (dbDoc) {
+        return `${name}
+${isAr ? 'مستند محفوظ في قاعدة البيانات (Real-time DB Document)' : 'Saved Database Document (Real-time DB Document)'}
+${'─'.repeat(40)}
+
+${dbDoc.content}`
+      }
     }
 
     // ── Demo pre-populated jobs (not from user upload) ──
@@ -1155,7 +1204,14 @@ Legacy Lab Data Appendices - Page ${page}
             subtitle={isAr ? 'اضغط على المهمة للمعاينة وفتح نافذة البيانات' : 'Click on any job to view details & open data window'}
           >
             <div className="space-y-3 max-h-[380px] overflow-y-auto pe-1">
-              {jobs.map((j) => {
+              {allDisplayJobs.length === 0 ? (
+                <div className="text-center py-12 text-slate-400 text-xs border border-dashed border-slate-200 rounded-xl bg-slate-50/50">
+                  <FileText className="mx-auto mb-2 opacity-40 text-slate-500" size={28} />
+                  <p className="font-semibold text-slate-600">{isAr ? 'لم يتم رفع أي ملفات للمعالجة الضوئية بعد' : 'No OCR files uploaded yet'}</p>
+                  <p className="text-[10px] text-slate-400 mt-1">{isAr ? 'قم برفع وثيقة في منطقة الرفع أعلاه لعرضها في قائمة المهام' : 'Upload a document above to appear in the processing queue'}</p>
+                </div>
+              ) : (
+                paginatedJobs.map((j) => {
                 const isActive = selectedJobId === j.id
                 const isHighVolume = j.pages >= 500
                 const isProcessing = j.pct < 100 && j.status === 'processing'
@@ -1238,8 +1294,30 @@ Legacy Lab Data Appendices - Page ${page}
                     )}
                   </div>
                 )
-              })}
+              }))}
             </div>
+
+            {allDisplayJobs.length > queueItemsPerPage && (
+              <div className="flex items-center justify-between pt-3 mt-3 border-t border-slate-100 text-xs text-slate-500">
+                <span>{isAr ? `صفحة ${queuePage} من ${totalQueuePages}` : `Page ${queuePage} of ${totalQueuePages}`}</span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => setQueuePage((p) => Math.max(1, p - 1))}
+                    disabled={queuePage === 1}
+                    className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-slate-700 font-medium cursor-pointer"
+                  >
+                    {isAr ? 'السابق' : 'Prev'}
+                  </button>
+                  <button
+                    onClick={() => setQueuePage((p) => Math.min(totalQueuePages, p + 1))}
+                    disabled={queuePage === totalQueuePages}
+                    className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-slate-700 font-medium cursor-pointer"
+                  >
+                    {isAr ? 'التالي' : 'Next'}
+                  </button>
+                </div>
+              </div>
+            )}
           </Card>
         </div>
       </div>
@@ -1370,6 +1448,18 @@ Legacy Lab Data Appendices - Page ${page}
         subtitle={ocrTagJobName}
         maxW="max-w-md"
       >
+        {ocrSaving && (
+          <div className="p-3 mb-3 border border-brand-300 bg-brand-50 rounded-xl space-y-2 animate-pulse">
+            <div className="flex items-center justify-between text-xs font-semibold text-brand-900">
+              <span className="flex items-center gap-2">
+                <Loader2 size={14} className="animate-spin text-brand-600" />
+                {isAr ? 'جاري الحفظ وتوليد المتجهات في قاعدة البيانات...' : 'Saving to DB & generating vectors in real-time...'}
+              </span>
+              <span>100%</span>
+            </div>
+            <ProgressBar value={100} tone="emerald" />
+          </div>
+        )}
         <div className="space-y-4 my-2">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">{isAr ? 'الفئة' : 'Category'}</label>
@@ -1415,18 +1505,22 @@ Legacy Lab Data Appendices - Page ${page}
                 const finalText = fullText || `[OCR Document: ${ocrTagJobName}]\nProcessed on ${new Date().toLocaleString()}`
                 const parsedTags = ocrTagsInput.split(',').map((t) => t.trim()).filter(Boolean)
                 const finalTags = parsedTags.length > 0 ? parsedTags : ['ocr', 'scanned']
-                await globalStore.addDocument({
+                const savePromise = globalStore.addDocument({
                   name: ocrTagJobName,
                   content: finalText,
                   category: ocrCat || 'OCR',
                   tags: finalTags,
                 })
+                const timerPromise = new Promise((resolve) => setTimeout(resolve, 1000))
+                await Promise.all([savePromise, timerPromise])
                 savedJobsRef.current.add(ocrTagJobId)
-                setOcrTagJobId(null)
+                showToast(isAr ? 'تم حفظ الوثيقة وتوليد المتجهات بنجاح في قاعدة البيانات!' : 'Document & vector embeddings saved to database successfully!')
               } catch (err) {
                 console.error('Failed to save OCR document to DB:', err)
+                showToast(isAr ? 'فشل حفظ الوثيقة وتوليد المتجهات' : 'Error saving document and generating vectors.')
               } finally {
                 setOcrSaving(false)
+                setOcrTagJobId(null)
               }
             }}
           >
@@ -1437,6 +1531,12 @@ Legacy Lab Data Appendices - Page ${page}
         </div>
       </Modal>
 
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-[100000] bg-emerald-700 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-semibold animate-bounce">
+          <CheckCircle2 size={16} className="text-emerald-200" />
+          <span>{toast}</span>
+        </div>
+      )}
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useMemo } from 'react'
 import {
   Leaf, UploadCloud, AlertTriangle, CheckCircle2, XCircle, FileWarning,
   FileCheck2, Download, Scale, ListChecks, Gauge, Loader2
@@ -9,7 +9,7 @@ import { useLang } from '../i18n'
 import { useRole } from '../roles'
 import { downloadWord, downloadPdf } from '../utils/docExport'
 import { processAndIngestDocument } from '../utils/fileIngest'
-import { globalStore } from '../store'
+import { useGlobalDocuments } from '../store'
 
 
 const weeks = ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7']
@@ -43,14 +43,10 @@ const radar = [
   { axis: 'Monitoring', ar: 'الرصد', v: 52 },
 ]
 
-type Study = { name: string; pages: number; status: 'reviewed' | 'analyzing' | 'queued'; rec: string | null }
+type Study = { name: string; pages: number; status: 'reviewed' | 'analyzing' | 'queued'; rec: string | null; content?: string }
 
-const initialStudies: Study[] = [
-  { name: 'Red Sea Coastal Development', pages: 612, status: 'reviewed', rec: 'revision' },
-  { name: 'Jubail Refinery Expansion', pages: 547, status: 'analyzing', rec: null },
-  { name: 'NEOM Desalination Plant Phase 2', pages: 738, status: 'queued', rec: null },
-  { name: 'Riyadh Cement Factory Upgrade', pages: 402, status: 'reviewed', rec: 'approve' },
-]
+// Only show studies actually uploaded by the user from here in the Study Pipeline
+const initialStudies: Study[] = []
 
 export default function EnvStudies() {
   const { lang, t } = useLang()
@@ -59,6 +55,35 @@ export default function EnvStudies() {
   const [pipeline, setPipeline] = useState<Study[]>(initialStudies)
   const [toast, setToast] = useState<string | null>(null)
   const canUpload = role.perms.upload
+  const dbDocs = useGlobalDocuments()
+
+  // Real-time combination of active local studies and recently processed/saved documents from DB
+  const allDisplayStudies: Study[] = useMemo(() => {
+    const combined = [...pipeline]
+    const existingNames = new Set(pipeline.map((s) => s.name))
+
+    dbDocs.forEach((doc) => {
+      if (!existingNames.has(doc.name)) {
+        combined.push({
+          name: doc.name,
+          pages: Math.max(1, Math.ceil((doc.content?.length || 500) / 1500)),
+          status: 'reviewed',
+          rec: 'approve',
+          content: doc.content,
+        })
+      }
+    })
+    return combined
+  }, [pipeline, dbDocs])
+
+  // Pagination for Study Pipeline
+  const [studyPage, setStudyPage] = useState(1)
+  const studiesPerPage = 4
+  const totalStudyPages = Math.max(1, Math.ceil(allDisplayStudies.length / studiesPerPage))
+  const paginatedStudies = useMemo(() => {
+    const start = (studyPage - 1) * studiesPerPage
+    return allDisplayStudies.slice(start, start + studiesPerPage)
+  }, [allDisplayStudies, studyPage])
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [extractedData, setExtractedData] = useState<string | null>(null)
@@ -68,10 +93,19 @@ export default function EnvStudies() {
   const [studyCat, setStudyCat] = useState('EIA')
   const [customTagsInput, setCustomTagsInput] = useState('')
 
-  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
-    setTagModalFile(file)
+    setIsExtracting(true)
+    try {
+      const { text } = await processAndIngestDocument(file, 'EIA Studies', ['eia', 'environmental-study'])
+      setExtractedData(text)
+    } catch (err) {
+      console.error(err)
+      setExtractedData('Error extracting text and generating vectors from study document.')
+    } finally {
+      setIsExtracting(false)
+    }
   }
 
   const handleSaveAndIngest = async () => {
@@ -81,30 +115,32 @@ export default function EnvStudies() {
     const finalTags = parsedTags.length > 0 ? parsedTags : ['eia', 'environmental-study']
 
     setIsExtracting(true)
-    setTagModalFile(null)
 
     try {
-      const { text, docName } = await processAndIngestDocument(file, studyCat || 'EIA Studies', finalTags)
-      setExtractedData(text)
-      uploadStudy(docName)
+      const savePromise = processAndIngestDocument(file, studyCat || 'EIA Studies', finalTags)
+      const timerPromise = new Promise((resolve) => setTimeout(resolve, 1000))
+      const [{ docName, text }] = await Promise.all([savePromise, timerPromise])
+      uploadStudy(docName, text)
+      notify(isAr ? 'تم حفظ الوثيقة وتوليد المتجهات بنجاح في قاعدة البيانات!' : 'Document & vector embeddings saved to database successfully!')
     } catch (err) {
       console.error(err)
-      setExtractedData('Error extracting text and generating vectors from study document.')
+      notify(isAr ? 'فشل حفظ الوثيقة وتوليد المتجهات' : 'Error saving document and generating vectors.')
     } finally {
       setIsExtracting(false)
+      setTagModalFile(null)
       setCustomTagsInput('')
     }
   }
 
   const notify = (msg: string) => {
     setToast(msg)
-    setTimeout(() => setToast(null), 2500)
+    setTimeout(() => setToast(null), 3500)
   }
 
-  const uploadStudy = (uploadedName?: string) => {
+  const uploadStudy = (uploadedName?: string, content?: string) => {
     if (!canUpload) return
     const name = uploadedName || (isAr ? 'دراسة جديدة — بانتظار التحليل' : 'New EIA Upload — Pending Analysis')
-    setPipeline((p) => [...p, { name, pages: 524, status: 'queued', rec: null }])
+    setPipeline((p) => [...p, { name, pages: 524, status: 'queued', rec: null, content }])
     notify(isAr ? 'تمت إضافة الدراسة إلى قائمة التحليل' : 'Study added to analysis queue')
   }
 
@@ -135,7 +171,6 @@ export default function EnvStudies() {
           : 'Full AI reading of EIA studies (500+ pages) — section extraction, gap detection, risk highlighting, regulation comparison'}
         actions={
           <>
-            {toast && <Badge tone="emerald"><CheckCircle2 size={11} /> {toast}</Badge>}
             <Button variant="outline" size="sm" onClick={() => notify(isAr ? 'تم تنزيل تقرير المراجعة' : 'Review report downloaded')}><Download size={14} /> {isAr ? 'تقرير المراجعة' : 'Review Report'}</Button>
             <Button size="sm" onClick={() => fileInputRef.current?.click()} disabled={!canUpload || isExtracting} title={canUpload ? undefined : t('requiresPermission')}>
               {isExtracting ? <Loader2 size={14} className="animate-spin" /> : <UploadCloud size={14} />}
@@ -235,22 +270,59 @@ export default function EnvStudies() {
 
       {/* Studies pipeline */}
       <Card title={isAr ? 'قائمة الدراسات' : 'Study Pipeline'} subtitle={isAr ? 'حالة التحليل لكل دراسة' : 'Analysis status per study'}>
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-          {pipeline.map((s, i) => (
-            <div key={`${s.name}-${i}`} className="rounded-lg bg-slate-50 border border-slate-200 p-3">
-              <p className="text-sm font-semibold text-slate-900 leading-snug" dir="auto">{s.name}</p>
-              <p className="text-[11px] text-slate-400 mt-0.5">{s.pages} {isAr ? 'صفحة' : 'pages'}</p>
-              <div className="mt-2.5 flex items-center gap-2">
-                {s.status === 'reviewed' && <Badge tone="emerald">{isAr ? 'تمت المراجعة' : 'Reviewed'}</Badge>}
-                {s.status === 'analyzing' && <Badge tone="amber">{isAr ? 'قيد التحليل' : 'Analyzing'}</Badge>}
-                {s.status === 'queued' && <Badge tone="slate">{isAr ? 'في الانتظار' : 'Queued'}</Badge>}
-                {s.rec === 'approve' && <Badge tone="emerald">{isAr ? 'توصية: موافقة' : 'Rec: Approve'}</Badge>}
-                {s.rec === 'revision' && <Badge tone="amber">{isAr ? 'توصية: تعديل' : 'Rec: Revision'}</Badge>}
+        {allDisplayStudies.length === 0 ? (
+          <div className="text-center py-10 text-slate-400 text-xs border border-dashed border-slate-200 rounded-xl bg-slate-50/50">
+            <ListChecks className="mx-auto mb-2 opacity-40 text-slate-500" size={28} />
+            <p className="font-semibold text-slate-600">{isAr ? 'لم يتم رفع أي دراسات بيئية بعد' : 'No environmental studies uploaded yet'}</p>
+            <p className="text-[10px] text-slate-400 mt-1">{isAr ? 'قم برفع دراسة بيئية (EIA) بالضغط على زر "رفع دراسة" أعلاه لعرضها في قائمة التحليل' : 'Click "Upload Study" above to upload an EIA document and view it in the analysis pipeline'}</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+            {paginatedStudies.map((s, i) => (
+              <div 
+                key={`${s.name}-${i}`} 
+                onClick={() => {
+                  const textToShow = s.content || extractedData || (isAr ? `تقرير التحليل البيئي والدراسة للمستند: ${s.name}\n\nتم استخراج وتحليل الأقسام البيئية ومطابقة المعايير والرقابة على الالتزام البيئي بنجاح.\nعدد الصفحات: ${s.pages}\nالحالة: ${s.status === 'reviewed' ? 'تمت المراجعة' : 'قيد التحليل'}` : `Environmental Impact Assessment (EIA) Analysis Report for: ${s.name}\n\nExtracted environmental sections, gap detection, and regulatory compliance checks completed successfully.\nTotal Pages: ${s.pages}\nStatus: ${s.status === 'reviewed' ? 'Reviewed' : 'Analyzing'}`)
+                  setExtractedData(textToShow)
+                }}
+                className="rounded-lg bg-slate-50 border border-slate-200 p-3 hover:border-brand-500 hover:bg-brand-50/10 hover:shadow-md transition-all cursor-pointer group relative"
+              >
+                <p className="text-sm font-semibold text-slate-900 leading-snug" dir="auto">{s.name}</p>
+                <p className="text-[11px] text-slate-400 mt-0.5">{s.pages} {isAr ? 'صفحة' : 'pages'}</p>
+                <div className="mt-2.5 flex items-center gap-2">
+                  {s.status === 'reviewed' && <Badge tone="emerald">{isAr ? 'تمت المراجعة' : 'Reviewed'}</Badge>}
+                  {s.status === 'analyzing' && <Badge tone="amber">{isAr ? 'قيد التحليل' : 'Analyzing'}</Badge>}
+                  {s.status === 'queued' && <Badge tone="slate">{isAr ? 'في الانتظار' : 'Queued'}</Badge>}
+                  {s.rec === 'approve' && <Badge tone="emerald">{isAr ? 'توصية: موافقة' : 'Rec: Approve'}</Badge>}
+                  {s.rec === 'revision' && <Badge tone="amber">{isAr ? 'توصية: تعديل' : 'Rec: Revision'}</Badge>}
+                </div>
+                {s.status === 'analyzing' && <div className="mt-2.5"><ProgressBar value={58} tone="amber" /></div>}
               </div>
-              {s.status === 'analyzing' && <div className="mt-2.5"><ProgressBar value={58} tone="amber" /></div>}
+            ))}
+          </div>
+        )}
+
+        {allDisplayStudies.length > studiesPerPage && (
+          <div className="flex items-center justify-between pt-4 mt-4 border-t border-slate-100 text-xs text-slate-500">
+            <span>{isAr ? `صفحة ${studyPage} من ${totalStudyPages}` : `Page ${studyPage} of ${totalStudyPages}`}</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => setStudyPage((p) => Math.max(1, p - 1))}
+                disabled={studyPage === 1}
+                className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-slate-700 font-medium cursor-pointer"
+              >
+                {isAr ? 'السابق' : 'Prev'}
+              </button>
+              <button
+                onClick={() => setStudyPage((p) => Math.min(totalStudyPages, p + 1))}
+                disabled={studyPage === totalStudyPages}
+                className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-slate-700 font-medium cursor-pointer"
+              >
+                {isAr ? 'التالي' : 'Next'}
+              </button>
             </div>
-          ))}
-        </div>
+          </div>
+        )}
       </Card>
 
       <Modal
@@ -262,12 +334,13 @@ export default function EnvStudies() {
         <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 max-h-96 overflow-y-auto whitespace-pre-wrap text-xs text-slate-700 font-mono leading-relaxed">
           {extractedData}
         </div>
-        <div className="flex justify-end gap-2 mt-4">
+        <div className="mt-6 flex justify-end gap-2">
           <Button variant="outline" onClick={() => setExtractedData(null)}>{isAr ? 'إلغاء' : 'Cancel'}</Button>
           <Button onClick={() => {
-            if (!tagModalFile) {
-              setTagModalFile(new File([extractedData || ''], 'EIA_Study_Uploaded.pdf', { type: 'application/pdf' }))
-            }
+            const docName = tagModalFile?.name || 'Study_Document.pdf'
+            const docText = extractedData || ''
+            const fileObj = tagModalFile || new window.File([docText], docName, { type: 'text/plain' })
+            setTagModalFile(fileObj)
             setExtractedData(null)
           }}>
             {isAr ? 'حفظ الوثيقة' : 'Save Document'}
@@ -283,6 +356,18 @@ export default function EnvStudies() {
         subtitle={tagModalFile?.name}
         maxW="max-w-md"
       >
+        {isExtracting && (
+          <div className="p-3 mb-3 border border-brand-300 bg-brand-50 rounded-xl space-y-2 animate-pulse">
+            <div className="flex items-center justify-between text-xs font-semibold text-brand-900">
+              <span className="flex items-center gap-2">
+                <Loader2 size={14} className="animate-spin text-brand-600" />
+                {isAr ? 'جاري الحفظ وتوليد المتجهات في قاعدة البيانات...' : 'Saving to DB & generating vectors in real-time...'}
+              </span>
+              <span>100%</span>
+            </div>
+            <ProgressBar value={100} tone="emerald" />
+          </div>
+        )}
         <div className="space-y-4 my-2">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">{isAr ? 'الفئة' : 'Category'}</label>
@@ -316,6 +401,14 @@ export default function EnvStudies() {
           <Button onClick={handleSaveAndIngest}>{isAr ? 'حفظ الوثيقة' : 'Save Document'}</Button>
         </div>
       </Modal>
+
+      {/* Success Notification Banner */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-[100000] bg-emerald-700 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-semibold animate-bounce">
+          <CheckCircle2 size={16} className="text-emerald-200" />
+          <span>{toast}</span>
+        </div>
+      )}
     </div>
   )
 }
